@@ -72,7 +72,7 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
       ...r.steps.map((st, i) => h('div', { class: 'step' },
         h('span', { class: 'step-no' }, String(i + 1)),
         h('div', null,
-          h('div', { class: 'step-title' }, st.kind === 'HINGE' ? '판 기울이기 · 루트선을 축으로' : '루트 끝 옮기기 · 한쪽 끝을 축으로'),
+          h('div', { class: 'step-title' }, st.title),
           h('div', { class: 'step-main' }, emphasize(st.text)),
           st.details.length > 1 ? h('ul', null, st.details.slice(1).map((d) => h('li', null, d))) : null))),
       ...(r.steps.length === 0 ? [h('p', { class: 'muted' }, '수정량이 아주 작습니다. 휴대폰을 다시 놓고 측정해 보세요.')] : []),

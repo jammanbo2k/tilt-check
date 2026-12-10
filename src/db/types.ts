@@ -134,6 +134,7 @@ export interface Settings {
   sound: boolean;
   standardAlign: AlignCode; // 회사 표준 정렬 (normal 부재에 밀착하는 휴대폰 변)
   standardRootEdge: RootEdge; // 회사 표준 루트변
+  settingsVersion: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -171,7 +172,8 @@ export const DEFAULT_SETTINGS: Settings = {
   syncCursor: '',
   sound: true,
   standardAlign: 'TOP',
-  standardRootEdge: 'Y-',
+  standardRootEdge: 'Y+', // 타워 브라켓: 휴대폰 윗변을 ③ 브라켓에 밀착, 루트(외판 접합 변)는 브라켓 너머
+  settingsVersion: 2,
 };
 
 export const QUALITY_FLAG_LABEL: Record<string, string> = {

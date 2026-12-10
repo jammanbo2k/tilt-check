@@ -28,9 +28,10 @@ export function guideScreen(_p: any, q: URLSearchParams): HTMLElement {
               h('li', null, '기준은 60분마다 다시 잽니다. 블록이 움직이거나 햇빛에 휘면 값이 바뀝니다.'))))
           : h('div', null, memberGuide('TARGET', align), h('div', { class: 'card' }, h('h3', null, '고르는 기준'),
             h('ul', { class: 'notes' },
-              h('li', null, '부재 이면부 외판에 붙는 타워 브라켓입니다 (수평판, 수직판, 브라켓으로 구성).'),
-              h('li', null, '휴대폰은 수평판에 올리고, 정해진 변을 수직판에 붙입니다.'),
-              h('li', null, '외판에 붙은 수평판의 변이 루트입니다. 각도를 바꿀 때 루트는 외판에서 떨어지지 않게 합니다.')))));
+              h('li', null, '부재 이면부 외판에 붙는 타워 브라켓입니다. ① 수평판(400×400), ② 수직판(외판에 직각인 삼각판), ③ 브라켓(외판과 나란한 삼각판)이 십자로 짜여 있습니다.'),
+              h('li', null, '① 수평판의 한 변과 ② 수직판의 뒤쪽 긴 변이 외판에 붙습니다. 이 외판 접합 변이 루트입니다.'),
+              h('li', null, '휴대폰은 외판 반대쪽 칸에 놓고, 정해진 변을 ③ 브라켓에 붙입니다.'),
+              h('li', null, '수정은 앞뒤(루트를 축으로 바깥쪽 끝 올리기·내리기)와 좌우(한쪽 끝을 축으로) 두 가지입니다.')))));
   };
   draw();
   return screen('사용 안내', '#/', h('div', { class: 'segbar guide-tabs' }, btns), host);

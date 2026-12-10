@@ -162,6 +162,13 @@ export interface GuideTerms {
   down: string;
   upVerb?: string; // 예: '올리세요'
   downVerb?: string; // 예: '내리세요'
+  hingeLead?: string; // 경첩 문장 앞머리 (예: '수평판의 ')
+  twistLead?: string; // 비틀기 문장 앞머리 (예: '수평판 ')
+  hingeTitle?: string;
+  twistTitle?: string;
+  hingeShort?: string;
+  twistShort?: string;
+  note?: string; // 불합격 시 한 번 보여 줄 현장 주의
 }
 export const DEFAULT_TERMS: GuideTerms = { top: '판 상단', up: 'normal 부재가 돌출된 쪽으로', down: 'normal 부재 돌출 반대쪽으로' };
 /** 받침에 따라 을/를 */
@@ -177,6 +184,7 @@ export interface GuideStep {
   mainDeg: number; // |수정각|
   mainMm?: number; // 치수가 있을 때만
   title: string;
+  short: string;
   text: string;
   details: string[];
 }
@@ -270,9 +278,12 @@ export function evaluate(inp: EvalInput): EvalResult {
         details.push(`이 취부각 오차는 마킹선 직각 방향 위치 오차 약 ${fmt(equivPosMm)} mm로도 설명됩니다 — 마킹선 위치부터 확인`);
       steps.push({
         kind: 'HINGE', angleDeg: dec.cRootDeg, mainDeg: Math.abs(dec.cRootDeg), mainMm: plateTopMm,
-        title: '1단계 · 판 기울이기 (루트선 경첩)',
+        title: TM.hingeTitle ?? '판 기울이기 · 루트선을 축으로',
+        short: TM.hingeShort ?? '판 기울이기',
         text: TM.upVerb
-          ? `루트는 그대로 두고, ${eul(TM.top)} ${amount} ${toProtrude ? TM.upVerb : TM.downVerb}`
+          ? TM.hingeLead !== undefined
+            ? `${TM.hingeLead}${eul(TM.top)} ${amount} ${toProtrude ? TM.upVerb : TM.downVerb}`
+            : `루트는 그대로 두고, ${eul(TM.top)} ${amount} ${toProtrude ? TM.upVerb : TM.downVerb}`
           : `루트는 그대로 두고, ${eul(TM.top)} ${dir} ${amount} 기울이세요`,
         details,
       });
@@ -286,13 +297,19 @@ export function evaluate(inp: EvalInput): EvalResult {
         : twistShiftMm !== undefined ? `${fmt(twistShiftMm)} mm 옮기세요` : `${fmt(Math.abs(dec.cTwistDeg), 2)}° 돌리세요`;
       const details = [`회전축: 판 안에서 루트에 직각 · 수정각 ${fmt(Math.abs(dec.cTwistDeg), 2)}°`];
       if (markShiftMm !== undefined) details.push(`마킹선 이탈 ${fmt(markShiftMm)} mm${R.tolMarkMm !== undefined ? ` (허용 ${fmt(R.tolMarkMm)} mm)` : ''}`);
-      else details.push('루트 끝을 옮기면 루트선이 마킹선에서 벗어납니다. 많이 옮겨야 하면 마킹·PIECE 형상을 먼저 확인하세요.');
+      else if (!TM.note) details.push('루트 끝을 옮기면 루트선이 마킹선에서 벗어납니다. 많이 옮겨야 하면 마킹·PIECE 형상을 먼저 확인하세요.');
       if (gapMm !== undefined && gapMm >= 0.05) details.push(`예상 루트 갭/간섭 ${fmt(gapMm)} mm${R.tolGapMm !== undefined ? ` (허용 ${fmt(R.tolGapMm)} mm)` : ''}`);
       steps.push({
         kind: 'TWIST', angleDeg: dec.cTwistDeg, mainDeg: Math.abs(dec.cTwistDeg), mainMm: twistShiftMm,
-        title: `${steps.length + 1}단계 · 루트 끝 옮기기 (비틀기)`,
+        title: TM.twistTitle ?? '루트 끝 옮기기 · 한쪽 끝을 축으로',
+        short: TM.twistShort ?? '루트 끝 옮기기',
         text: TM.upVerb
-          ? `${R.labelMinus} 루트 끝은 고정하고, ${R.labelPlus} 루트 끝을 ${amount}`
+          ? TM.twistLead !== undefined
+            // 현장 방식: 높은 쪽 끝을 내린다 (+r 끝이 올라가야 하면 +r 끝을 고정하고 −r 끝을 내림)
+            ? plusUp
+              ? `${TM.twistLead}${R.labelPlus} 끝은 그대로 두고, ${R.labelMinus} 끝을 ${twistShiftMm !== undefined ? `${fmt(twistShiftMm)} mm` : `${fmt(Math.abs(dec.cTwistDeg), 2)}°`} ${TM.downVerb}`
+              : `${TM.twistLead}${R.labelMinus} 끝은 그대로 두고, ${R.labelPlus} 끝을 ${amount}`
+            : `${R.labelMinus} 루트 끝은 고정하고, ${R.labelPlus} 루트 끝을 ${amount}`
           : `${R.labelMinus} 루트 끝은 고정하고, ${R.labelPlus} 루트 끝을 ${dir} ${amount}`,
         details,
       });
@@ -300,6 +317,7 @@ export function evaluate(inp: EvalInput): EvalResult {
   }
 
   const notes: string[] = [];
+  if (!pass && TM.note) notes.push(TM.note);
   if (large) notes.push('수정각이 3°를 넘습니다. 1차로 대략 맞춘 뒤 재측정하세요 (반복 모드).');
   if (dec.unobservable) {
     const what = dec.unobservable.kind === 'HINGE' ? '경첩(루트선 축) 회전' : dec.unobservable.kind === 'TWIST' ? '비틀기' : '경첩·비틀기 혼합 회전';

@@ -33,7 +33,7 @@ class Iso {
   label(at: P3, text: string, dx: number, dy: number, cls = 'g-lbl', anchor: 'start' | 'end' | 'middle' = dx >= 0 ? 'start' : 'end') {
     const [x, y] = this.p(at);
     const tx = x + dx, ty = y + dy;
-    const w = text.length * 13;
+    const w = text.length * 17;
     this.grow(anchor === 'start' ? tx + w : anchor === 'end' ? tx - w : tx + w / 2, ty - 14);
     this.grow(anchor === 'start' ? tx : anchor === 'end' ? tx : tx - w / 2, ty + 6);
     this.parts.push(`<g class="${cls}"><polyline class="g-leader" points="${x.toFixed(1)},${y.toFixed(1)} ${tx.toFixed(1)},${(ty - 5).toFixed(1)}"/><circle class="g-dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3"/><text x="${(tx + (anchor === 'start' ? 4 : anchor === 'end' ? -4 : 0)).toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}">${text}</text></g>`);
@@ -130,41 +130,57 @@ export function referenceGuideSVG(align: AlignCode = 'TOP'): string {
 }
 
 // ───────────────── 3) 측정 부재 ─────────────────
-/** 외판에 붙은 타워 브라켓(수평판+수직판+브라켓) — 수평판에 휴대폰 */
+/**
+ * 타워 브라켓 (도면 ISO 뷰 기준)
+ *  ① 수평판: 400×400 정사각판, 한 변(루트)이 외판에 붙음 — 측정면
+ *  ② 수직판: 외판에 직각인 큰 삼각판. 뒤쪽 긴 변이 외판에 붙고, 외판 쪽 아래 모서리에 스캘럽
+ *  ③ 브라켓: 외판과 나란한 삼각판. 수평판 가운데(외판에서 200)에서 ②와 십자로 교차
+ * 휴대폰은 외판 반대쪽 칸에 놓고, 정렬 변을 ③ 브라켓에 붙인다.
+ */
 export function targetGuideSVG(align: AlignCode = 'TOP'): string {
-  const g = new Iso(0.5);
-  const T = 12, zH = 160, yV = 120, x0 = 120, x1 = 520, D = 210;
-  const k = 0.0009; // 외판 곡률 (표현용)
-  const shellY = (x: number) => yV + D + k * (x - 320) * (x - 320);
-  // 수직판 (뒤쪽) — 수평판에 직각
-  box(g, x0, x1, yV - T, yV, zH, zH + 210, 'g-frame');
-  // 브라켓 (수직판-수평판 사이 삼각판), 왼쪽
-  g.poly([[x0 + 6, yV, zH], [x0 + 6, yV, zH + 150], [x0 + 6, yV + 120, zH]], 'g-steel f-x');
-  // 수평판: 외판 쪽 변(루트)이 곡면을 따라감
-  const edge: [number, number, number][] = [];
-  for (let x = x1; x >= x0; x -= 25) edge.push([x, shellY(x), zH]);
-  g.poly([[x1, yV, zH - T], [x1, shellY(x1), zH - T], [x1, shellY(x1), zH], [x1, yV, zH]], 'g-hl-base f-x');
-  g.poly([[x0, yV, zH], [x1, yV, zH], ...edge], 'g-hl');
-  const c = phoneOnFace(g, { x: 300, y: yV }, [0, -1], zH, align);
-  // 브라켓, 오른쪽
-  g.poly([[x1 - 6, yV, zH], [x1 - 6, yV, zH + 150], [x1 - 6, yV + 120, zH]], 'g-steel f-x');
-  // 외판 (앞쪽, 위를 잘라낸 단면)
-  const xs = Array.from({ length: 13 }, (_, i) => -20 + i * 55);
+  const g = new Iso(0.62);
+  const T = 10, S = 400, zP = 120;
+  const x0 = 60, xc = x0 + S / 2, y0 = 60, y3 = y0 + S / 2;
+  const k = 0.0011;
+  const ys = (x: number) => y0 - k * (x - xc) * (x - xc); // 외판 (뒤쪽 곡면 벽)
+  // 외판
+  const xs = Array.from({ length: 11 }, (_, i) => x0 - 70 + i * 54);
   for (let i = 0; i < xs.length - 1; i++) {
     const a = xs[i], b = xs[i + 1];
-    g.poly([[a, shellY(a), -90], [b, shellY(b), -90], [b, shellY(b), zH + 14], [a, shellY(a), zH + 14]], `g-shell f-y${i % 2 ? ' alt' : ''}`);
+    g.poly([[a, ys(a), zP - 150], [b, ys(b), zP - 150], [b, ys(b), zP + 500], [a, ys(a), zP + 500]], `g-shell f-y${i % 2 ? ' alt' : ''}`);
   }
-  // 절단선 (지그재그)
-  const zz: [number, number, number][] = xs.map((x, i) => [x, shellY(x), zH + 14 + (i % 2 ? 10 : 0)]);
-  g.path(zz, 'g-break');
-  g.path(edge, 'g-root');
-  okBadge(g, c, -50, -40);
-  g.label([x1, yV - T, zH + 200], '수직판', 24, -6);
-  g.label([x1 - 6, yV + 40, zH + 50], '브라켓', 40, -8);
-  g.label([x1 - 40, shellY(x1 - 40) - 30, zH], '수평판', 60, 30, 'g-lbl g-lbl-hl');
-  g.label([40, shellY(40), zH - 40], '외판', -20, 40);
-  g.label([200, shellY(200), zH], '루트 (외판 접합)', -40, 74, 'g-lbl g-lbl-root');
-  return g.svg('g-tgt', '측정 부재: 외판에 붙은 타워 브라켓의 수평판에 휴대폰을 올려놓습니다');
+  // ① 수평판 (뒤 변이 외판 곡면을 따라감)
+  const back: [number, number, number][] = [];
+  for (let x = x0; x <= x0 + S; x += 40) back.push([x, ys(x), zP]);
+  g.poly([[x0 + S, ys(x0 + S), zP - T], [x0 + S, y0 + S, zP - T], [x0 + S, y0 + S, zP], [x0 + S, ys(x0 + S), zP]], 'g-hl-base f-x');
+  g.poly([[x0, y0 + S, zP - T], [x0 + S, y0 + S, zP - T], [x0 + S, y0 + S, zP], [x0, y0 + S, zP]], 'g-hl-base f-y');
+  g.poly([...back, [x0 + S, y0 + S, zP], [x0, y0 + S, zP]], 'g-hl');
+  g.path(back, 'g-root');
+  // ② 수직판 (x = xc 평면): 외판 쪽이 높은 삼각판, 외판 쪽 아래 모서리 스캘럽
+  const H2 = 460, foot2 = y0 + S - 18;
+  const z2 = (y: number) => zP + H2 * (1 - (y - y0) / (foot2 - y0)); // 빗변 높이
+  const sc = 22; // 스캘럽 반경
+  const scallop: [number, number, number][] = Array.from({ length: 7 }, (_, i): [number, number, number] => {
+    const t = (Math.PI / 2) * (i / 6);
+    return [xc, y0 + sc * Math.sin(t), zP + sc * Math.cos(t)];
+  });
+  // ③ 뒤쪽 부분(외판 ~ ③)과 앞쪽 부분(③ ~ 끝)으로 나눠 그려 겹침 순서를 맞춤
+  g.poly([[xc, y0, zP + H2], ...scallop, [xc, y3, zP], [xc, y3, z2(y3)]], 'g-frame f-x');
+  // ③ 브라켓 (y = y3 평면): 외판과 나란한 삼각판, 교차선에서 가장 높음
+  const H3 = z2(y3) - zP;
+  g.poly([[x0 + 8, y3, zP], [x0 + S - 8, y3, zP], [xc, y3, zP + H3]], 'g-steel f-y');
+  // ② 앞쪽 부분
+  g.poly([[xc, y3, zP], [xc, foot2, zP], [xc, y3, z2(y3)]], 'g-frame f-x');
+  // 휴대폰: 외판 반대쪽 칸, 정렬 변을 ③ 브라켓에
+  const c = phoneOnFace(g, { x: xc + 66, y: y3 + T / 2 }, [0, -1], zP, align);
+  okBadge(g, c, 52, -36);
+  g.label([xc, y0 + 40, zP + H2 - 60], '② 수직판', -40, -26);
+  g.label([xc - 90, y3, zP + 70], '③ 브라켓', -54, -40);
+  g.label([x0 + S - 40, y0 + S - 40, zP], '① 수평판', 50, 46, 'g-lbl g-lbl-hl');
+  g.label([x0 + S - 50, ys(x0 + S - 50), zP], '루트 (외판 접합)', 40, 60, 'g-lbl g-lbl-root');
+  g.label([x0 - 40, ys(x0 - 40), zP + 420], '외판', -10, -10);
+  g.label([xc, y0 + 10, zP + 12], '스캘럽', 70, -30, 'g-lbl g-lbl-sub');
+  return g.svg('g-tgt', '측정 부재: 타워 브라켓의 ① 수평판, 외판 반대쪽 칸에 휴대폰을 올려놓고 윗변을 ③ 브라켓에 붙입니다');
 }
 
 // ───────────────── 1) 휴대폰 케이스 ─────────────────

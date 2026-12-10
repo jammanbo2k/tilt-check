@@ -16,7 +16,13 @@ import { sensors } from '../../sensor/hub';
 import { SampleWindow } from '../../sensor/filter';
 
 /** 타워 브라켓 수평판 기준 현장 용어 (+n = 수직판이 선 쪽 = 위) */
-export const TOWER_TERMS: GuideTerms = { top: '수직판 쪽 끝', up: '위로 (수직판 쪽)', down: '아래로', upVerb: '올리세요', downVerb: '내리세요' };
+export const TOWER_TERMS: GuideTerms = {
+  top: '바깥쪽 끝', up: '위로', down: '아래로', upVerb: '올리세요', downVerb: '내리세요',
+  hingeLead: '수평판 ', twistLead: '수평판 ',
+  hingeTitle: '앞뒤 기울기 · 루트(외판)를 축으로', twistTitle: '좌우 기울기 · 한쪽 끝을 축으로',
+  hingeShort: '앞뒤', twistShort: '좌우',
+  note: '좌우로 기울이면 루트(① 수평판·② 수직판의 외판 접합부)가 외판에서 뜨거나 파고들 수 있습니다. 루트를 다시 맞춘 뒤 가용접하세요.',
+};
 
 /** 부재 안내 도면 + 한 줄 지시 */
 export function memberGuide(role: 'REFERENCE' | 'TARGET', align: Piece['alignCode'], compact = false): HTMLElement {
@@ -26,7 +32,7 @@ export function memberGuide(role: 'REFERENCE' | 'TARGET', align: Piece['alignCod
     h('div', { class: 'guide-cap' },
       role === 'REFERENCE'
         ? [h('b', null, 'STIFFENER 윗면에 올려놓으세요'), h('span', null, 'FRAME에 붙은 STIFFENER 중 DECK 주판과 평행한 면입니다. ', h('span', { class: 'touch' }, `${edge}(빨간 변)`), '을 FRAME에 붙이고 손을 떼세요.')]
-        : [h('b', null, '타워 브라켓 수평판에 올려놓으세요'), h('span', null, h('span', { class: 'touch' }, `${edge}(빨간 변)`), '을 수직판에 붙이고 손을 떼세요. 외판에 붙은 쪽이 루트입니다.')]));
+        : [h('b', null, '① 수평판의 바깥쪽 칸에 올려놓으세요'), h('span', null, '외판 반대쪽 칸, ② 수직판 옆에 놓고 ', h('span', { class: 'touch' }, `${edge}(빨간 변)`), '을 ③ 브라켓에 붙인 뒤 손을 떼세요.')]));
 }
 
 export function evaluateFor(p: Piece, ref: Measurement, uPiece: V3): StoredResult {
@@ -235,7 +241,7 @@ export async function liveScreen(params: Record<string, string>): Promise<HTMLEl
       const active = hinge && Math.abs(r.cRootDeg) > r.tolAngleDeg * 0.5 ? hinge : twist ?? hinge;
       panel.className = 'live-panel adj';
       if (active) { big.textContent = amount(active); dir.textContent = active.text; }
-      stepsEl.replaceChildren(...r.steps.map((x) => h('div', { class: `live-step ${x === active ? 'on' : ''}` }, h('b', null, x.kind === 'HINGE' ? '판 기울이기' : '루트 끝 옮기기'), ` ${amount(x)}`)));
+      stepsEl.replaceChildren(...r.steps.map((x) => h('div', { class: `live-step ${x === active ? 'on' : ''}` }, h('b', null, x.short), ` ${amount(x)}`)));
       codes.replaceChildren(...r.codes.filter((c) => c === 'UNOBS').map((c) => badge(CODE_LABEL[c], 'warn')));
     });
     return h('div', null, panel,

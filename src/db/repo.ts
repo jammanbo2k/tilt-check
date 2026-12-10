@@ -13,6 +13,12 @@ export async function getSettings(): Promise<Settings> {
   if (settingsCache) return settingsCache;
   const row = await get<{ key: string; value: Settings }>('kv', 'settings');
   settingsCache = { ...DEFAULT_SETTINGS, ...(row?.value ?? {}) };
+  // v1.2 이전 저장값 이전: 타워 브라켓 형상 확정으로 표준 루트변을 '부재 너머 변'으로
+  if (row && (row.value.settingsVersion ?? 1) < 2) {
+    settingsCache.standardRootEdge = 'Y+';
+    settingsCache.settingsVersion = 2;
+    await put('kv', { key: 'settings', value: { ...settingsCache } });
+  }
   return settingsCache;
 }
 /** 백업 복원 후 캐시 무효화 */

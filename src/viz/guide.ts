@@ -132,6 +132,7 @@ function addBody(s: Scene, g: Geo, T: (p: V3) => V3, style: 'solid' | 'ghost' | 
 }
 
 export function buildScene(p: GuideParams, stage: Stage, tAnim: number, k: number): Scene {
+  if (p.terms?.upVerb) return buildTowerScene(p, stage, tAnim, k);
   const g = geometry(p);
   const s = new Scene();
   const cr = p.cRootDeg * DEG * k, ch = p.cTwistDeg * DEG * k;
@@ -223,6 +224,7 @@ function circlePts(c: V3, u: V3, v: V3, rad: number): V3[] {
 }
 
 export function defaultCamera(p: GuideParams): Camera {
+  if (p.terms?.upVerb) return towerCamera(p);
   // 시점: 측정면 앞(휴대폰 화면 쪽, +n)에서, 화면 위쪽 = 실제 위쪽(중력 반대).
   // 측정면이 거의 수평이면 위에서 내려다보며 휴대폰 윗방향을 화면 위로 둔다.
   const g = geometry(p);
@@ -246,6 +248,7 @@ export function defaultCamera(p: GuideParams): Camera {
 
 // ───────────── 2D 대체 뷰 (SVG) ─────────────
 export function fallback2D(p: GuideParams, k: number): string {
+  if (p.terms?.upVerb) return towerFallback2D(p, k);
   const R = p.root;
   const tt = T3(p);
   const Lr = Math.max(50, R.lengthMm ?? 400), H = Math.max(50, R.heightMm ?? 300);
@@ -415,3 +418,208 @@ function supportsCanvas(): boolean {
 }
 
 export { norm };
+
+// ───────────── 타워 브라켓 전용 장면 (① 수평판 + ② 수직판 + ③ 브라켓) ─────────────
+interface TowerGeo {
+  r: V3; hh: V3; L: number; H: number; H2: number; H3: number; hb: number; T: number;
+  P: (a: number, b: number, z: number) => V3;
+  phoneC: V3; phoneU: V3; phoneV: V3; R: number; gm: number;
+}
+
+function towerGeo(p: GuideParams): TowerGeo {
+  const { r, h: hh } = rootFrame(p.root.edge, p.root.customHAngleDeg);
+  const L = Math.max(100, p.root.lengthMm ?? 400); // 루트 방향 폭
+  const H = Math.max(100, p.root.heightMm ?? 400); // 외판 → 바깥쪽 깊이
+  const P = (a: number, b: number, z: number): V3 => add(add(scale(r, a), scale(hh, b)), [0, 0, z]);
+  const hb = H / 2, T = 10, H2 = 1.15 * H;
+  const H3 = H2 * (1 - hb / (H - 18));
+  const dUp = deviceToPiece([0, 1, 0], p.alignCode);
+  const dRight = deviceToPiece([1, 0, 0], p.alignCode);
+  const alongH = Math.abs(dot3(dUp, hh)) > 0.5 ? 76 : 36;
+  const acrossR = Math.abs(dot3(dRight, r)) > 0.5 ? 36 : 76;
+  // ③ 브라켓(h = hb)에 정렬 변이 닿고, 외판 반대쪽(h > hb) 칸, ② 수직판 옆
+  const phoneC = P(acrossR + 14, hb + T / 2 + 4 + alongH, 1);
+  return {
+    r, hh, L, H, H2, H3, hb, T, P, phoneC, phoneU: scale(dRight, 36), phoneV: scale(dUp, 76),
+    R: p.root.radiusMm && p.root.radiusMm > 0 ? p.root.radiusMm : 2500, gm: (p.root.gammaDeg ?? 90) * DEG,
+  };
+}
+const dot3 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+function towerPose(g: TowerGeo, hingeRad: number, twistRad: number, pivotPlus = false) {
+  const twistAxis = rotate(g.hh, g.r, hingeRad);
+  const pivotT = g.P(pivotPlus ? g.L / 2 : -g.L / 2, 0, 0);
+  return (q: V3): V3 => rotateAbout(rotateAbout(q, [0, 0, 0], g.r, hingeRad), pivotT, twistAxis, twistRad);
+}
+
+function towerBody(s: Scene, g: TowerGeo, T: (q: V3) => V3, style: 'solid' | 'ghost' | 'orig') {
+  const { P, L, H, H2, H3, hb } = g;
+  const top = [P(-L / 2, 0, 0), P(L / 2, 0, 0), P(L / 2, H, 0), P(-L / 2, H, 0)].map(T);
+  const sc = 22;
+  const web: V3[] = [P(0, 0, H2), ...Array.from({ length: 7 }, (_, i) => { const t = (Math.PI / 2) * (i / 6); return P(0, sc * Math.sin(t), sc * Math.cos(t)); }), P(0, H - 18, 0)].map(T);
+  const br: V3[] = [P(-L / 2 + 8, hb, 0), P(L / 2 - 8, hb, 0), P(0, hb, H3)].map(T);
+  if (style === 'solid') {
+    const bot = [P(-L / 2, 0, -g.T), P(L / 2, 0, -g.T), P(L / 2, H, -g.T), P(-L / 2, H, -g.T)].map(T);
+    s.poly(top, COL.plate, { stroke: '#8a5a12', lineWidth: 1.5 });
+    for (let i = 0; i < 4; i++) s.poly([top[i], top[(i + 1) % 4], bot[(i + 1) % 4], bot[i]], COL.plate, {});
+    s.poly(web, COL.member, { stroke: '#2a4d80', lineWidth: 1, alpha: 0.9 });
+    s.poly(br, '#b3bcc6', { stroke: '#3f4b57', lineWidth: 1, alpha: 0.95 });
+    const pc = g.phoneC, U = g.phoneU, V = g.phoneV;
+    s.poly([T(sub(sub(pc, U), V)), T(sub(add(pc, U), V)), T(add(add(pc, U), V)), T(add(sub(pc, U), V))], COL.phone, { shade: false });
+    s.poly([T(sub(sub(pc, scale(U, 0.82)), scale(V, 0.8))), T(sub(add(pc, scale(U, 0.82)), scale(V, 0.8))), T(add(add(pc, scale(U, 0.82)), scale(V, 0.8))), T(add(sub(pc, scale(U, 0.82)), scale(V, 0.8)))], COL.screen, { shade: false });
+    s.line(T(add(sub(pc, U), V)), T(add(add(pc, U), V)), '#e0262f', { width: 4 });
+  } else {
+    const col = style === 'ghost' ? COL.ghost : COL.orig;
+    const dash = style === 'ghost' ? [] : [6, 5];
+    const lw = style === 'ghost' ? 2.5 : 1.5;
+    s.poly(top, 'none', { stroke: col, lineWidth: lw, dash, shade: false });
+    s.poly(web, 'none', { stroke: col, lineWidth: lw, dash, shade: false });
+    if (style === 'ghost') s.poly(top, COL.ghost, { alpha: 0.1, shade: false });
+  }
+}
+
+function buildTowerScene(p: GuideParams, stage: Stage, tAnim: number, k: number): Scene {
+  const g = towerGeo(p);
+  const s = new Scene();
+  const tt = T3(p);
+  const cr = p.cRootDeg * DEG * k, ch = p.cTwistDeg * DEG * k;
+  // 외판: 루트선(h=0)을 지나 수평판과 γ 각도, 표현용 곡률
+  const ts = add(scale(g.hh, Math.cos(g.gm)), [0, 0, Math.sin(g.gm)]);
+  const Ns = sub(scale(g.hh, Math.sin(g.gm)), [0, 0, Math.cos(g.gm)]);
+  const shellPt = (a: number, v: number): V3 => add(add(add(scale(g.r, a), scale(ts, v)), scale(Ns, (a * a) / (2 * g.R) - 1.5)), [0, 0, 0]);
+  const na = 10, nv = 8;
+  for (let i = 0; i < na; i++) for (let j = 0; j < nv; j++) {
+    const a0 = -g.L * 0.8 + (1.6 * g.L * i) / na, a1 = -g.L * 0.8 + (1.6 * g.L * (i + 1)) / na;
+    const v0 = -g.H * 0.45 + (g.H * 1.75 * j) / nv, v1 = -g.H * 0.45 + (g.H * 1.75 * (j + 1)) / nv;
+    s.poly([shellPt(a0, v0), shellPt(a1, v0), shellPt(a1, v1), shellPt(a0, v1)], COL.shell, { alpha: 0.5, stroke: '#c9d0d8', lineWidth: 0.7 });
+  }
+  let hNow = 0, tNow = 0;
+  if (stage === 'HINGE') hNow = cr * tAnim;
+  else if (stage === 'TWIST') { hNow = cr; tNow = ch * tAnim; }
+  else { hNow = cr * tAnim; tNow = ch * tAnim; }
+  const pp = p.cTwistDeg < 0; // +r 끝이 올라가야 하면 +r 끝을 축으로 −r 끝을 내림
+  const target = stage === 'HINGE' ? towerPose(g, cr, 0) : towerPose(g, cr, ch, pp);
+  const orig = towerPose(g, 0, 0);
+  towerBody(s, g, orig, 'orig');
+  towerBody(s, g, target, 'ghost');
+  towerBody(s, g, towerPose(g, hNow, tNow, pp), 'solid');
+  // 루트선
+  s.line(g.P(-g.L / 2, 0, 0.5), g.P(g.L / 2, 0, 0.5), COL.axis, { width: 4 });
+  s.label({ p: g.P(0, g.H * 0.15, g.H2 * 0.75), text: '② 수직판', color: '#2a4d80', size: 12, offset: [6, 0] });
+  if (stage === 'HINGE') {
+    s.label({ p: g.P(g.L * 0.5, 0, 0), text: '루트', color: COL.axis, size: 12, offset: [8, 4] });
+    s.label({ p: g.P(g.L * 0.5, g.H * 0.45, 0), text: '① 수평판', color: '#7a4a08', size: 13, offset: [10, 4] });
+    s.label({ p: g.P(-g.L * 0.3, g.hb, g.H3 * 0.3), text: '③ 브라켓', color: '#3f4b57', size: 12, anchor: 'right', offset: [-6, -6] });
+  }
+  s.label({ p: shellPt(-g.L * 0.75, g.H * 1.2), text: '외판', color: '#4b5563', size: 12, bold: false });
+  if (stage !== 'TWIST' && Math.abs(p.cRootDeg) >= 0.01) {
+    s.line(g.P(-g.L * 0.9, 0, 0), g.P(g.L * 0.9, 0, 0), COL.axis, { width: 2, dash: [4, 4] });
+    const from = orig(g.P(0, g.H, 0)), to = target(g.P(0, g.H, 0));
+    s.arrow(from, to, COL.arrow, { width: 5 });
+    s.label({ p: to, text: `${tt.top} ${amt(p.plateTopMm, p.cRootDeg)} ${p.cRootDeg > 0 ? tt.up : tt.down}`, color: COL.arrow, size: 15, offset: [10, 18] });
+  }
+  if (stage !== 'HINGE' && Math.abs(p.cTwistDeg) >= 0.01) {
+    const mv = pp ? -1 : 1;
+    const end = g.P((mv * g.L) / 2, g.H * 0.7, 0);
+    const from = towerPose(g, cr, 0)(end), to = target(end);
+    s.arrow(from, to, COL.arrow, { width: 5 });
+    s.label({ p: to, text: `${pp ? p.root.labelMinus : p.root.labelPlus} 끝 ${amt(p.twistShiftMm, p.cTwistDeg)} ${tt.down}`, color: COL.arrow, size: 15, anchor: 'center', offset: [0, 34] });
+    const pin = target(g.P((-mv * g.L) / 2, g.H * 0.7, 0));
+    s.poly(circlePts(pin, g.r, g.hh, 9), '#111827', { shade: false });
+    s.label({ p: pin, text: `${pp ? p.root.labelPlus : p.root.labelMinus} 끝 그대로`, color: '#111827', size: 13, anchor: 'center', offset: [0, 34] });
+  }
+  if (p.uPiece) {
+    const base = g.P(g.L / 2, g.H, 0);
+    const down = scale(normalize(p.uPiece), -g.H * 0.3);
+    s.arrow(base, add(base, down), COL.grav, { width: 3, head: 10 });
+    s.label({ p: add(base, down), text: '아래(중력)', color: COL.grav, size: 12, offset: [6, 12] });
+  }
+  return s;
+}
+
+function towerCamera(p: GuideParams): Camera {
+  const g = towerGeo(p);
+  const cam = new Camera();
+  const C = g.P(0, g.H * 0.5, g.H * 0.3);
+  const D = 2.3 * Math.max(g.L, g.H2);
+  // 바깥쪽(외판 반대쪽)에서 외판을 향해, 조금 위·오른쪽에서
+  const dRight = deviceToPiece([1, 0, 0], p.alignCode);
+  const dir = normalize(add(add(scale(g.hh, 0.8), [0, 0, 0.72]), scale(dRight, 0.62)));
+  cam.target = C;
+  cam.eye = add(C, scale(dir, D));
+  const ug = p.uPiece ? normalize(p.uPiece) : ([0, 0, 1] as V3);
+  const f = scale(dir, -1);
+  const upProj = sub(ug, scale(f, dot3(ug, f)));
+  cam.up = norm(upProj) > 0.35 ? normalize(upProj) : [0, 0, 1];
+  return cam;
+}
+
+function towerFallback2D(p: GuideParams, k: number): string {
+  const R = p.root, tt = T3(p);
+  const L = Math.max(100, R.lengthMm ?? 400), H = Math.max(100, R.heightMm ?? 400);
+  const H2 = 1.15 * H, hb = H / 2, H3 = H2 * (1 - hb / (H - 18));
+  const cr = p.cRootDeg * DEG * k, ch = p.cTwistDeg * DEG * k;
+  const W = 320, Hh = 260;
+  const rot = (u: number, v: number, a: number, pu = 0, pv = 0) => {
+    const du = u - pu, dv = v - pv;
+    return [pu + du * Math.cos(a) - dv * Math.sin(a), pv + du * Math.sin(a) + dv * Math.cos(a)] as const;
+  };
+  // ① 옆모습 (관찰자: +r 끝 쪽). 가로 = h (외판 → 바깥쪽), 세로 = n
+  const ox = 70, oy = 200;
+  const sA = Math.min((W * 0.62) / H, (oy - 40) / H2);
+  const A = (u: number, v: number) => `${(ox + u * sA).toFixed(1)},${(oy - v * sA).toFixed(1)}`;
+  const side = (a: number, cls: string) => {
+    const pts = [[0, 0], [H, 0]].map(([u, v]) => A(...rot(u, v, a)));
+    const web = [[0, 0], [H - 18, 0], [0, H2]].map(([u, v]) => A(...rot(u, v, a)));
+    const brk = [[hb, 0], [hb, H3]].map(([u, v]) => A(...rot(u, v, a)));
+    return `<polyline class="${cls}" points="${pts.join(' ')}"/><polygon class="${cls} web" points="${web.join(' ')}"/><polyline class="${cls}" points="${brk.join(' ')}"/>`;
+  };
+  const e0 = A(H, 0).split(',').map(Number), e1 = A(...rot(H, 0, cr)).split(',').map(Number);
+  const viewA = `<svg viewBox="0 0 ${W} ${Hh}" class="fb2d">
+    <style>.fb2d .cur{fill:none;stroke:#6b7280;stroke-width:5;stroke-dasharray:6 5;stroke-linejoin:round}.fb2d .tgt{fill:none;stroke:#1f9d55;stroke-width:7;opacity:.85;stroke-linejoin:round}.fb2d .web{stroke-width:2.5;fill:rgba(31,157,85,.06)}.fb2d .cur.web{fill:none}</style>
+    <text x="10" y="20" font-size="13" font-weight="700">① 앞뒤 기울기: ${esc(R.labelPlus)} 쪽에서 본 옆모습</text>
+    <line x1="${ox - 4}" y1="${oy + 40}" x2="${ox - 4}" y2="${oy - H2 * sA - 10}" stroke="#9aa3ad" stroke-width="7"/>
+    <text x="${ox - 12}" y="${oy + 36}" font-size="12" text-anchor="end" fill="#4a5866">외판</text>
+    ${side(0, 'cur')}${side(cr, 'tgt')}
+    ${arrowSvg(e0[0], e0[1], e1[0], e1[1])}
+    <text x="${e1[0] - 2}" y="${e1[1] + (cr >= 0 ? -14 : 26)}" font-size="14" font-weight="800" fill="#d62828" text-anchor="end">${tt.top} ${amt(p.plateTopMm, p.cRootDeg)} ${cr >= 0 ? tt.up : tt.down}</text>
+    <text x="${ox + 10}" y="${oy - H2 * sA * 0.7}" font-size="12" fill="#2a4d80">② 수직판</text>
+    <text x="${ox + hb * sA + 6}" y="${oy - H3 * sA - 4}" font-size="12" fill="#3f4b57">③ 브라켓</text>
+    <circle cx="${ox}" cy="${oy}" r="6" fill="#2a6fbf"/><text x="${ox + 8}" y="${oy + 20}" font-size="12" fill="#2a6fbf" font-weight="700">루트 (회전축)</text>
+    <text x="10" y="${Hh - 8}" font-size="11" fill="#6b7280">점선 = 지금, 초록 = 맞출 자세, 각도 ×${k} 과장</text>
+  </svg>`;
+  // ② 앞모습 (관찰자: 바깥쪽에서 외판을 바라봄). 가로 = −r (휴대폰 기준 오른쪽이 오른쪽), 세로 = n
+  const cx = W / 2, cy = 190;
+  const sB = Math.min((W * 0.62) / L, (cy - 56) / H2);
+  const B = (u: number, v: number) => `${(cx + u * sB).toFixed(1)},${(cy - v * sB).toFixed(1)}`;
+  // r 좌표 a → 화면 u = −a. 비틀기: −r 끝(화면 오른쪽, u=+L/2)을 축으로, h 둘레 c_h
+  const pp = p.cTwistDeg < 0;
+  const pivU = pp ? -L / 2 : L / 2; // 화면 u: +r 끝 = 왼쪽(−L/2)
+  const movU = -pivU;
+  const front = (b: number, cls: string) => {
+    const R2 = (u: number, v: number) => rot(u, v, b, pivU, 0);
+    const plate = [[-L / 2, 0], [L / 2, 0]].map(([u, v]) => B(...R2(u, v)));
+    const brk = [[-L / 2 + 8, 0], [L / 2 - 8, 0], [0, H3]].map(([u, v]) => B(...R2(u, v)));
+    const web = [[0, 0], [0, H2]].map(([u, v]) => B(...R2(u, v)));
+    return `<polyline class="${cls}" points="${plate.join(' ')}"/><polygon class="${cls} web" points="${brk.join(' ')}"/><polyline class="${cls}" points="${web.join(' ')}"/>`;
+  };
+  // 화면 회전각: +r 끝(화면 왼쪽)이 −n으로 가면(c_h>0) 화면에서 왼쪽 끝이 내려감 = 반시계(+) 방향
+  const bAng = ch;
+  const m0 = B(movU, 0).split(',').map(Number), m1 = B(...rot(movU, 0, bAng, pivU, 0)).split(',').map(Number);
+  const [pmx, pmy] = B(pivU, 0).split(',').map(Number);
+  const fixedName = pp ? R.labelPlus : R.labelMinus, movingName = pp ? R.labelMinus : R.labelPlus;
+  const viewB = `<svg viewBox="0 0 ${W} ${Hh}" class="fb2d">
+    <text x="10" y="20" font-size="13" font-weight="700">② 좌우 기울기: 바깥쪽에서 외판을 바라본 모습</text>
+    <text x="10" y="38" font-size="11" fill="#4a5866">왼쪽·오른쪽은 휴대폰 기준과 같습니다</text>
+    ${front(0, 'cur')}${front(bAng, 'tgt')}
+    ${arrowSvg(m0[0], m0[1], m1[0], m1[1])}
+    <circle cx="${pmx}" cy="${pmy}" r="7" fill="#111827"/>
+    <text x="${pmx}" y="${pmy + 26}" font-size="13" text-anchor="middle" font-weight="700">${esc(fixedName)} 끝 그대로</text>
+    <text x="${m0[0]}" y="${m0[1] - 14}" font-size="13" text-anchor="middle" font-weight="700" fill="#b91c1c">${esc(movingName)} 끝</text>
+    <text x="${m1[0]}" y="${m1[1] + 28}" font-size="14" text-anchor="middle" font-weight="800" fill="#d62828">${amt(p.twistShiftMm, p.cTwistDeg)} ${tt.down}</text>
+    <text x="${cx + 6}" y="${cy - H2 * sB * 0.6}" font-size="12" fill="#2a4d80">② 수직판</text>
+    <text x="${cx - L * sB * 0.38}" y="${cy - 10}" font-size="12" fill="#3f4b57">③ 브라켓</text>
+    <text x="10" y="${Hh - 8}" font-size="11" fill="#6b7280">점선 = 지금, 초록 = 맞출 자세, 각도 ×${k} 과장</text>
+  </svg>`;
+  return viewA + viewB;
+}

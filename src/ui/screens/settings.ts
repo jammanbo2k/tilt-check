@@ -59,7 +59,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
     stdText.textContent = `${ALIGN_LABEL[stdAlign]}을 normal 부재에 밀착 · 루트 끝 이름: ${lb.labelMinus} / ${lb.labelPlus} (자동)`;
   };
   const alignBtns = ALIGN_CODES.map((c) => h('button', { class: `seg ${c === stdAlign ? 'on' : ''}`, onclick: () => { stdAlign = c; alignBtns.forEach((b, i) => b.classList.toggle('on', ALIGN_CODES[i] === c)); updStd(); } }, ALIGN_LABEL[c].replace('휴대폰 ', '')));
-  const EDGES: [RootEdge, string][] = [['Y-', '휴대폰 쪽 변'], ['Y+', 'normal 부재 쪽 변'], ['X-', '왼쪽 변'], ['X+', '오른쪽 변']];
+  const EDGES: [RootEdge, string][] = [['Y+', '부재 너머 변'], ['Y-', '휴대폰 쪽 변'], ['X-', '왼쪽 변'], ['X+', '오른쪽 변']];
   const edgeBtns = EDGES.map(([e, lab]) => h('button', { class: `seg ${e === stdEdge ? 'on' : ''}`, onclick: () => { stdEdge = e; edgeBtns.forEach((b, i) => b.classList.toggle('on', EDGES[i][0] === e)); updStd(); } }, lab));
   updStd();
 
