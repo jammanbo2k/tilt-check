@@ -1,5 +1,6 @@
 // 반전법 보정 마법사 (2방향 / 4방향)
-import { h, toast, fmt, svg } from '../dom';
+import { h, toast, fmt, svg, html } from '../dom';
+import { coverGuideHTML } from '../../viz/guides';
 import { screen, sensorGate } from '../layout';
 import { app, loadState } from '../state';
 import { captureWidget } from '../capture';
@@ -30,15 +31,16 @@ export function calibrateScreen(): HTMLElement {
   onLeave(() => cw?.destroy());
 
   const intro = () => {
-    const b2 = h('button', { class: 'seg on', onclick: () => { method = '2POS'; b2.classList.add('on'); b4.classList.remove('on'); } }, '2방향 (0°/180°)');
-    const b4 = h('button', { class: 'seg', onclick: () => { method = '4POS'; b4.classList.add('on'); b2.classList.remove('on'); } }, '4방향 (흔들림 검사 포함)');
+    const b2 = h('button', { class: 'seg on', onclick: () => { method = '2POS'; b2.classList.add('on'); b4.classList.remove('on'); } }, '2방향');
+    const b4 = h('button', { class: 'seg', onclick: () => { method = '4POS'; b4.classList.add('on'); b2.classList.remove('on'); } }, '4방향 (흔들림 검사)');
     body.replaceChildren(h('div', { class: 'card' },
-      h('h3', null, `케이스 돌출부 보정 · ${app.settings.mountProfile}`),
+      h('h3', null, `보정 · ${app.settings.mountProfile}`),
+      h('details', { class: 'more' }, h('summary', null, '이런 케이스는 측정할 수 없습니다'), html(coverGuideHTML(true))),
       h('ol', { class: 'steps' },
         h('li', null, '깨끗하고 흔들리지 않는 평면(정반 권장, 없으면 평평한 강판)을 고르세요. 수평일 필요는 없습니다.'),
         h('li', null, '휴대폰을 놓고, 휴대폰 둘레를 따라 위치 표시선(분필·마커)을 그리세요.'),
         h('li', null, '앱 안내에 따라 같은 자리에서 휴대폰을 돌려 가며 측정합니다.')),
-      h('p', { class: 'hint' }, '카메라 돌출부 때문에 휴대폰이 흔들리면 평판 지그(얇은 알루미늄판 등)에 고정해 쓰고, 프로파일을 「알루미늄 지그판」으로 바꾸세요.'),
+      h('p', { class: 'hint' }, '카메라 돌출부 때문에 휴대폰이 흔들리면 평판 지그(얇은 알루미늄판 등)에 고정해 쓰고, 설정에서 케이스 상태를 「알루미늄 지그판」으로 바꾸세요.'),
       h('div', { class: 'segbar' }, b2, b4),
       h('button', { class: 'btn primary big', onclick: () => step(0) }, '시작')));
   };

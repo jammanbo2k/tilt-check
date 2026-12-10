@@ -1,6 +1,6 @@
 // 설정 / 내보내기·백업 / 진단
 import { h, toast, field, numInput, numVal, fmt, ask, svg } from '../dom';
-import { screen, sensorGate } from '../layout';
+import { screen, tabScreen, sensorGate } from '../layout';
 import { app, loadState } from '../state';
 import { saveSettings, saveDevice, listHulls, listBlocks, invalidateSettings } from '../../db/repo';
 import { clearAll } from '../../db/idb';
@@ -134,7 +134,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
     if (r.error) toast(r.error, 'err', 5000); else toast(`보냄 ${r.pushed} · 받음 ${r.pulled}`, 'ok');
   } }, '지금 동기화');
 
-  return screen('설정', '#/',
+  return tabScreen('settings', '설정', {},
     h('div', { class: 'card' }, h('h3', null, '측정자·기기'),
       field('측정자', insp), field('기기 이름', devName),
       field('장착 프로파일', prof, '프로파일을 바꾸면 그 프로파일의 보정값을 씁니다.'), field('프로파일 추가', profNew),
@@ -151,7 +151,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
     h('div', { class: 'card' }, h('h3', null, '동기화'),
       field('서버 주소', url, '규격: docs/sync-api.yaml'), field('토큰', token),
       h('p', { class: 'muted' }, `대기 ${pend}건 · 마지막 동기화 ${s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleString() : '없음'}`), syncBtn),
-    h('div', { class: 'sticky-actions' }, h('button', { class: 'btn primary big', onclick: save }, '설정 저장')),
+    h('button', { class: 'btn primary big', style: { marginBottom: '12px' }, onclick: save }, '설정 저장'),
     h('div', { class: 'card' }, h('h3', null, '내보내기'),
       h('div', { class: 'grid2f' }, scopeHull, scopeBlock, field('시작일', from), field('종료일', to)),
       h('div', { class: 'row gap' }, h('button', { class: 'btn primary', onclick: () => exp('xlsx') }, '엑셀(XLSX)'), h('button', { class: 'btn', onclick: () => exp('csv') }, 'CSV'))),

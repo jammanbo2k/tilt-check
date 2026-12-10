@@ -1,6 +1,6 @@
 // 기록 조회: 트리 탐색 + 통합 검색
 import { h, fmt } from '../dom';
-import { screen, badge } from '../layout';
+import { tabScreen, badge } from '../layout';
 import { getAll } from '../../db/idb';
 import { Hull, Block, Piece, Measurement, CODE_LABEL, QUALITY_FLAG_LABEL } from '../../db/types';
 
@@ -78,7 +78,7 @@ export async function recordsScreen(_p: any, q: URLSearchParams): Promise<HTMLEl
   [qI, insp].forEach((i) => i.addEventListener('input', draw));
   [resSel, perSel].forEach((i) => i.addEventListener('change', draw));
   draw();
-  return screen('기록 조회', '#/',
+  return tabScreen('records', '기록', {},
     h('div', { class: 'card filters' }, qI, h('div', { class: 'grid3f' }, resSel, perSel, insp)),
     out);
 }

@@ -36,6 +36,13 @@ export function svg(markup: string): HTMLElement {
   return d;
 }
 
+/** HTML 문자열의 첫 요소 */
+export function html(markup: string): HTMLElement {
+  const d = document.createElement('div');
+  d.innerHTML = markup.trim();
+  return (d.firstElementChild as HTMLElement) ?? d;
+}
+
 export function toast(msg: string, kind: 'info' | 'ok' | 'warn' | 'err' = 'info', ms = 2600) {
   let host = document.getElementById('toasts');
   if (!host) {

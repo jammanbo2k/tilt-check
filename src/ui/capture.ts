@@ -28,22 +28,21 @@ export function captureWidget(o: CaptureOpts) {
   let startedAt = performance.now();
   let lastUi = 0;
 
-  const bar = h('div', { class: 'stab-bar' }, h('div', { class: 'stab-fill' }));
-  const state = h('div', { class: 'stab-state' }, '센서 대기 중…');
-  const vA = h('div', { class: 'big-num' }, '—');
-  const vX = h('span', null, '—');
-  const vY = h('span', null, '—');
-  const vN = h('span', null, '—');
-  const warn = h('div', { class: 'warnbox', style: { display: 'none' } },
-    h('b', null, '30초 안에 안정되지 않습니다.'),
-    h('p', null, '주변 진동(그라인딩·크레인·해머링)이나 휴대폰 흔들림(카메라 돌출부)을 확인하세요.'),
-    h('button', { class: 'btn warn', onclick: () => { relaxed = true; tracker.cfg = { ...cfg, motionThrDeg: cfg.motionThrDeg * 3, semThrDeg: cfg.semThrDeg * 3 }; warn.style.display = 'none'; } }, '완화된 조건으로 측정 (품질 플래그 기록)'));
-  const btn = h('button', { class: 'btn primary big', disabled: true, onclick: () => doCapture() }, o.buttonLabel ?? '지금 캡처');
-  const el = h('div', { class: 'capture' },
-    h('div', { class: 'readout' },
-      h('div', null, h('div', { class: 'cap-label' }, o.align ? '면 기울기 α' : '기울기'), vA),
-      h('div', { class: 'sub-read' }, h('div', null, o.align ? 'X축 둘레 ' : 'x 기울기 ', vX, '°'), h('div', null, o.align ? 'Y축 둘레 ' : 'y 기울기 ', vY, '°'), h('div', null, '샘플 ', vN))),
-    bar, state, warn, btn);
+  const C = 2 * Math.PI * 54;
+  const ring = h('div', { class: 'ring', html: `<svg viewBox="0 0 132 132" aria-hidden="true"><circle class="rt" cx="66" cy="66" r="54"/><circle class="rp" cx="66" cy="66" r="54" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${C.toFixed(1)}"/></svg><div class="rc"><b>–</b><small>안정도</small></div>` });
+  const rp = ring.querySelector('.rp') as SVGCircleElement;
+  const rcB = ring.querySelector('.rc b') as HTMLElement;
+  const rcS = ring.querySelector('.rc small') as HTMLElement;
+  const state = h('div', { class: 'stab-state', role: 'status', 'aria-live': 'polite' }, '센서 값을 받는 중');
+  const sub = h('div', { class: 'sub-read' }, ' ');
+  const warn = h('div', { class: 'warnbox', style: { display: 'none', gridColumn: '1 / -1', marginTop: '6px' } },
+    h('b', null, '30초가 지나도 멈춘 상태가 안 됩니다'),
+    h('p', null, '주변 진동(그라인딩·크레인·해머링)이나 휴대폰 흔들림을 확인하세요.'),
+    h('button', { class: 'btn warn', onclick: () => { relaxed = true; tracker.cfg = { ...cfg, motionThrDeg: cfg.motionThrDeg * 3, semThrDeg: cfg.semThrDeg * 3 }; warn.style.display = 'none'; } }, '조건을 완화해 측정 (기록에 표시)'));
+  const autoOn = o.autoCapture ?? s.autoCapture;
+  const btn = h('button', { class: `btn ${autoOn ? '' : 'primary'} big`, disabled: true, onclick: () => doCapture() }, o.buttonLabel ?? (autoOn ? '바로 캡처' : '캡처'));
+  const el = h('div', { class: 'capture' }, ring, h('div', { class: 'cap-side' }, state, sub), warn, btn);
+  const setRing = (p: number) => { rp.style.strokeDashoffset = String(C * (1 - p)); };
 
   function current(): { raw: V3; corr: V3 } | null {
     const st = win.stats();
@@ -61,7 +60,11 @@ export function captureWidget(o: CaptureOpts) {
     beep('ok', s.sound);
     vibrate([60, 40, 60]);
     btn.disabled = true;
-    state.textContent = '✔ 캡처 완료';
+    setRing(1);
+    rcB.textContent = '✓';
+    rcS.textContent = '완료';
+    el.classList.add('done');
+    state.textContent = '측정 완료';
     state.className = 'stab-state done';
     o.onCapture(pt, relaxed);
   }
@@ -77,22 +80,20 @@ export function captureWidget(o: CaptureOpts) {
     if (cur) {
       const u = o.align ? deviceToPiece(cur.corr, o.align) : cur.corr;
       const pa = pieceAngles(u);
-      vA.textContent = fmt(pa.alpha, 2) + '°';
-      vX.textContent = fmt(pa.aX, 2);
-      vY.textContent = fmt(pa.aY, 2);
+      sub.textContent = `면 기울기 ${fmt(pa.alpha, 2)}° · 샘플 ${st.n}${st.rejected ? ` (흔들림 제외 ${st.rejected})` : ''}`;
     }
-    vN.textContent = `${st.n}${st.rejected ? ` (제외 ${st.rejected})` : ''}`;
-    (bar.firstChild as HTMLElement).style.width = `${Math.round(stab.progress * 100)}%`;
+    setRing(stab.progress);
+    rcB.textContent = stab.stable ? `${Math.round(stab.progress * 100)}` : '–';
     btn.disabled = !stab.stable;
     if (stab.ready) {
-      state.textContent = '안정 — 캡처 가능';
+      state.textContent = '멈춤 확인';
       state.className = 'stab-state ok';
-      if (o.autoCapture ?? s.autoCapture) doCapture();
+      if (autoOn) doCapture();
     } else if (stab.stable) {
-      state.textContent = `안정 확인 중… ${Math.round(stab.progress * 100)}%`;
+      state.textContent = '그대로 두세요';
       state.className = 'stab-state mid';
     } else {
-      const why = st.n < 20 ? '샘플 수집 중' : st.stdDeg > tracker.cfg.motionThrDeg ? '움직임 감지 — 손을 떼고 기다리세요' : '평균 안정화 중';
+      const why = st.n < 20 ? '센서 값을 받는 중' : st.stdDeg > tracker.cfg.motionThrDeg ? '손을 떼고 기다리세요' : '값을 모으는 중';
       state.textContent = why;
       state.className = 'stab-state';
     }
@@ -102,7 +103,7 @@ export function captureWidget(o: CaptureOpts) {
   return {
     el,
     destroy: () => unsub(),
-    reset: () => { captured = false; win.reset(); tracker.reset(); startedAt = performance.now(); state.textContent = '측정 준비'; state.className = 'stab-state'; },
+    reset: () => { captured = false; win.reset(); tracker.reset(); startedAt = performance.now(); setRing(0); rcB.textContent = '–'; rcS.textContent = '안정도'; el.classList.remove('done'); state.textContent = '센서 값을 받는 중'; state.className = 'stab-state'; },
     current,
   };
 }

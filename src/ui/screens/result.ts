@@ -1,6 +1,7 @@
 // 판정 결과·수정 가이드 (각도·방향 중심)
 import { h, fmt, toast } from '../dom';
-import { screen, badge } from '../layout';
+import { screen, badge, emphasize } from '../layout';
+import { TOWER_TERMS } from './measure';
 import { app, ageText } from '../state';
 import { getMeasurement, getPiece, piecePath, pathLabel, attachmentsOf, addAttachment } from '../../db/repo';
 import { CODE_LABEL, KIND_LABEL, QUALITY_FLAG_LABEL } from '../../db/types';
@@ -29,7 +30,8 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
   const flagsEl = m.qualityFlags.length
     ? h('div', { class: 'flags' }, m.qualityFlags.map((f) => h('span', { class: 'flag' }, QUALITY_FLAG_LABEL[f] ?? f)))
     : null;
-  const meta = h('p', { class: 'muted' }, `${pathLabel(pp)} · ${KIND_LABEL[m.kind]} · ${new Date(m.createdAt).toLocaleTimeString()} · ${m.inspector}`);
+  const when = new Date(m.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const meta = h('p', { class: 'muted' }, `${KIND_LABEL[m.kind]}, ${when}, ${m.inspector}`);
 
   if (!m.result) {
     return screen(`기준 · ${pp.block.blockNo}`, back, meta,
@@ -51,7 +53,7 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
   const verdict = h('div', { class: `verdict ${r.pass ? 'pass' : 'fail'}` },
     h('div', { class: 'v-ico' }, r.pass ? '✔' : '✖'),
     h('div', null,
-      h('div', { class: 'v-title' }, r.pass ? '합격' : '불합격', flags.length ? h('span', { class: 'cond' }, '조건부') : null),
+      h('div', { class: 'v-title' }, r.pass ? '합격' : '수정 필요', flags.length ? h('span', { class: 'cond' }, '조건부') : null),
       h('div', { class: 'v-sub' }, `θ ${fmt(r.thetaDeg, 2)}° / 허용 ${r.tolAngleDeg}°`),
       h('div', { class: 'v-codes' }, r.codes.filter((c) => c === 'UNOBS' || c === 'REMARK' || c === 'TRIM').map((c) => badge(CODE_LABEL[c], c === 'UNOBS' ? 'warn' : 'err')))));
 
@@ -63,12 +65,17 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
     viewer = guideViewer({
       cRootDeg: r.cRootDeg, cTwistDeg: r.cTwistDeg, root, normalLengthMm: p.normalMemberLengthMm, alignCode: p.alignCode,
       plateTopMm: r.plateTopMm, twistShiftMm: r.twistShiftMm, tipMm: r.tipMm, gapMm: r.gapMm, codes: r.codes, uPiece: m.uPiece,
+      terms: TOWER_TERMS,
     });
     guideCard.replaceChildren(
-      ...r.steps.map((st) => h('div', { class: 'step' },
-        h('div', { class: 'step-title' }, st.title),
-        h('div', { class: 'step-main' }, st.text),
-        h('ul', null, st.details.slice(1).map((d) => h('li', null, d))))),
+      h('h3', null, r.steps.length > 1 ? '이 순서로 맞추세요' : '이렇게 맞추세요'),
+      ...r.steps.map((st, i) => h('div', { class: 'step' },
+        h('span', { class: 'step-no' }, String(i + 1)),
+        h('div', null,
+          h('div', { class: 'step-title' }, st.kind === 'HINGE' ? '판 기울이기 · 루트선을 축으로' : '루트 끝 옮기기 · 한쪽 끝을 축으로'),
+          h('div', { class: 'step-main' }, emphasize(st.text)),
+          st.details.length > 1 ? h('ul', null, st.details.slice(1).map((d) => h('li', null, d))) : null))),
+      ...(r.steps.length === 0 ? [h('p', { class: 'muted' }, '수정량이 아주 작습니다. 휴대폰을 다시 놓고 측정해 보세요.')] : []),
       viewer.el);
   };
   if (!r.pass) {
@@ -91,7 +98,7 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
     r.notes.length ? h('ul', { class: 'notes' }, r.notes.map((n) => h('li', null, n))) : null,
     flagsEl);
 
-  return screen(`${p.pieceNo} · ${pp.block.blockNo}`, back, meta, verdict,
+  return screen(`${p.pieceNo}  ${pp.block.blockNo}`, back, meta, verdict,
     r.pass ? null : guideCard,
     info,
     h('div', { class: 'card' }, photos, photoBtn),

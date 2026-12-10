@@ -1,6 +1,6 @@
 // 작업 블록 설정 / 기준 측정 진입 / 대상 PIECE 번호 입력 / PIECE 상세·편집
 import { h, toast, field, svg, fmt } from '../dom';
-import { screen, badge } from '../layout';
+import { screen, tabScreen, badge } from '../layout';
 import { app, ageText } from '../state';
 import {
   listHulls, listBlocks, listPieces, findOrCreateHull, findOrCreateBlock, findPiece, savePiece, getPiece,
@@ -91,21 +91,39 @@ export async function refEntry(): Promise<HTMLElement> {
   return screen('기준 측정', '#/', h('p', null, '이동 중…'));
 }
 
+/** 마지막 번호의 끝 숫자를 1 올린 다음 번호 (자릿수 유지). 이미 있으면 계속 올림 */
+export function nextPieceNo(last: string, exists: (no: string) => boolean): string | null {
+  const m = /^(.*?)(\d+)(\D*)$/.exec(last);
+  if (!m) return null;
+  let n = parseInt(m[2], 10);
+  for (let i = 0; i < 200; i++) {
+    n++;
+    const cand = `${m[1]}${String(n).padStart(m[2].length, '0')}${m[3]}`;
+    if (!exists(cand)) return cand;
+  }
+  return null;
+}
+
 /** 대상 측정: PIECE 번호 한 칸 */
 export async function targetEntry(): Promise<HTMLElement> {
   const wb = await workBlock();
   if (!wb) { setTimeout(() => go('#/block?next=' + encodeURIComponent('#/target'))); return screen('대상 측정', '#/', h('p', null, '작업 블록을 먼저 정합니다…')); }
   const ref = await blockReference(wb.block.id);
   const refMeas = ref ? await latestRef(ref.id) : undefined;
-  const blockLabel = `${wb.hull.hullNo} / ${wb.block.blockNo}`;
+  const blockLabel = `${wb.hull.hullNo}  ${wb.block.blockNo}`;
   if (!ref || !refMeas) {
-    return screen('대상 측정', '#/', blockCard(blockLabel, '#/target'),
-      h('div', { class: 'warnbox' }, h('b', null, '이 블록의 기준 측정이 없습니다.'), h('p', null, '대상을 재기 전에 기준 PIECE를 먼저 측정하세요.'),
+    return tabScreen('target', '대상 측정', {}, blockCard(blockLabel, '#/target'),
+      h('div', { class: 'card' }, h('h3', null, '이 블록의 기준을 먼저 재세요'), h('p', { class: 'muted' }, '대상 PIECE는 같은 블록의 기준과 비교합니다.'),
         h('a', { class: 'btn primary big', href: '#/ref' }, '기준 측정')));
   }
-  const input = h('input', { class: 'piece-input', placeholder: 'PIECE 번호', autocapitalize: 'characters', autocomplete: 'off', enterkeyhint: 'go' }) as HTMLInputElement;
-  const submit = async () => {
-    const pn = normNo(input.value);
+  const all = await listPieces(wb.block.id);
+  const nos = new Set(all.map((p) => p.pieceNo));
+  const targets = all.filter((p) => p.role === 'TARGET').sort((a, b) => b.createdAt - a.createdAt);
+  const suggestion = targets[0] ? nextPieceNo(targets[0].pieceNo, (n) => nos.has(n)) : null;
+
+  const input = h('input', { class: 'piece-input', placeholder: '예: T-001', autocapitalize: 'characters', autocomplete: 'off', enterkeyhint: 'go', 'aria-label': 'PIECE 번호' }) as HTMLInputElement;
+  const start = async (raw: string) => {
+    const pn = normNo(raw);
     if (!pn) { input.focus(); return toast('PIECE 번호를 입력하세요.', 'warn'); }
     if (!regexOk(app.settings.pieceRegex, pn)) return toast('PIECE 번호 형식이 설정의 규칙과 다릅니다.', 'warn');
     let p = await findPiece(wb.block.id, pn);
@@ -118,22 +136,24 @@ export async function targetEntry(): Promise<HTMLElement> {
     }
     go(`#/measure/${p.id}`);
   };
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-  setTimeout(() => input.focus(), 50);
-  // 이 블록의 대상 목록 (탭하면 재측정)
-  const targets = (await listTargetsOf(ref.id)).sort((a, b) => b.updatedAt - a.updatedAt);
-  const rows = await Promise.all(targets.map(async (t) => {
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') start(input.value); });
+  setTimeout(() => { if (!suggestion) input.focus(); }, 60);
+  const rows = await Promise.all(targets.slice(0, 30).map(async (t) => {
     const last = (await measurementsOf(t.id)).filter((m) => m.result).pop();
-    return h('a', { class: 'list-item', href: `#/measure/${t.id}` },
-      h('div', null, h('b', null, t.pieceNo), last ? h('div', { class: 'muted' }, ageText(Date.now() - last.createdAt)) : null),
-      last?.result ? badge(last.result.pass ? '합격' : `θ ${fmt(last.result.thetaDeg, 2)}°`, last.result.pass ? 'ok' : 'err') : badge('미측정', 'neutral'));
+    return h('a', { class: 'res-row', href: last ? `#/result/${last.id}` : `#/measure/${t.id}` },
+      h('span', { class: `res-ico ${!last ? 'r' : last.result!.pass ? 'p' : 'f'}` }, !last ? '·' : last.result!.pass ? '✓' : '!'),
+      h('div', null, h('b', null, t.pieceNo), h('span', { class: 'when' }, last ? ageText(Date.now() - last.createdAt) : '측정 전')),
+      h('div', { class: 'val' }, last ? `${fmt(last.result!.thetaDeg, 2)}°` : '', h('small', null, !last ? '' : last.result!.pass ? '합격' : '수정 필요')));
   }));
-  return screen('대상 측정', '#/', blockCard(blockLabel, '#/target'),
-    h('div', { class: 'card' },
+  return tabScreen('target', '대상 측정', {}, blockCard(blockLabel, '#/target'),
+    h('div', { class: 'piece-entry' },
+      h('label', { class: 'flabel' }, 'PIECE 번호'),
       input,
-      h('button', { class: 'btn primary big', onclick: submit }, '측정'),
-      h('p', { class: 'hint' }, `기준 측정: ${ageText(Date.now() - refMeas.createdAt)} (유효 ${app.settings.refValidityMin}분)`)),
-    rows.length ? h('div', { class: 'card' }, h('h3', null, '이 블록의 대상 (탭하면 다시 측정)'), rows) : null);
+      suggestion ? h('button', { class: 'next-chip', onclick: () => start(suggestion) }, h('span', null, '다음 번호로 바로 측정'), h('b', null, suggestion)) : null,
+      h('button', { class: 'btn primary big', onclick: () => start(input.value) }, '측정 시작'),
+      h('span', { class: 'hint', style: { textAlign: 'center' } }, `기준 측정 ${ageText(Date.now() - refMeas.createdAt)} · 유효 ${app.settings.refValidityMin}분`)),
+    rows.length ? h('div', { class: 'section-title' }, `이 블록의 PIECE ${targets.length}개`) : null,
+    rows.length ? h('div', { class: 'card' }, rows) : null);
 }
 
 export function blockCard(label: string, next: string): HTMLElement {

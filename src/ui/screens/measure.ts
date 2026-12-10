@@ -1,25 +1,40 @@
 // 측정 (체크리스트 없음, 측정 즉시 자동 저장), 실시간 맞춤
-import { h, toast, fmt, svg, keepAwake, beep, vibrate } from '../dom';
+import { h, toast, fmt, svg, html, keepAwake, beep, vibrate } from '../dom';
 import { screen, sensorGate, statusChips, badge } from '../layout';
 import { app, calStatus, ageText } from '../state';
 import { captureWidget } from '../capture';
 import { getPiece, piecePath, pathLabel, latestRef, measurementsOf, addMeasurement, getCalibration } from '../../db/repo';
 import { MeasPoint, MeasurementKind, KIND_LABEL, StoredResult, Piece, Measurement, CODE_LABEL } from '../../db/types';
 import { deviceToPiece } from '../../math/frames';
-import { averagePoints, evaluate, pieceAngles, alignSensitivityDeg } from '../../math/compare';
+import { averagePoints, evaluate, pieceAngles, alignSensitivityDeg, GuideTerms } from '../../math/compare';
+import { referenceGuideSVG, targetGuideSVG } from '../../viz/guides';
+import { ALIGN_LABEL } from '../../math/frames';
 import { angleBetweenDeg, V3 } from '../../math/vec';
 import { applyCalibration } from '../../math/calibration';
-import { alignPicto } from '../pictos';
 import { go, onLeave } from '../router';
 import { sensors } from '../../sensor/hub';
 import { SampleWindow } from '../../sensor/filter';
+
+/** 타워 브라켓 수평판 기준 현장 용어 (+n = 수직판이 선 쪽 = 위) */
+export const TOWER_TERMS: GuideTerms = { top: '수직판 쪽 끝', up: '위로 (수직판 쪽)', down: '아래로', upVerb: '올리세요', downVerb: '내리세요' };
+
+/** 부재 안내 도면 + 한 줄 지시 */
+export function memberGuide(role: 'REFERENCE' | 'TARGET', align: Piece['alignCode'], compact = false): HTMLElement {
+  const edge = ALIGN_LABEL[align].replace('휴대폰 ', '');
+  return h('div', { class: `guide-card${compact ? ' compact' : ''}` },
+    h('div', { class: 'guide-art' }, html(role === 'REFERENCE' ? referenceGuideSVG(align) : targetGuideSVG(align))),
+    h('div', { class: 'guide-cap' },
+      role === 'REFERENCE'
+        ? [h('b', null, 'STIFFENER 윗면에 올려놓으세요'), h('span', null, 'FRAME에 붙은 STIFFENER 중 DECK 주판과 평행한 면입니다. ', h('span', { class: 'touch' }, `${edge}(빨간 변)`), '을 FRAME에 붙이고 손을 떼세요.')]
+        : [h('b', null, '타워 브라켓 수평판에 올려놓으세요'), h('span', null, h('span', { class: 'touch' }, `${edge}(빨간 변)`), '을 수직판에 붙이고 손을 떼세요. 외판에 붙은 쪽이 루트입니다.')]));
+}
 
 export function evaluateFor(p: Piece, ref: Measurement, uPiece: V3): StoredResult {
   const tolA = p.toleranceAngleDeg ?? app.settings.tolAngleDeg;
   const tolT = p.normalMemberLengthMm ? p.toleranceTipMm ?? app.settings.tolTipMm : undefined;
   const e = evaluate({
     uRef: ref.uPiece, uTgt: uPiece, tolAngleDeg: tolA, root: p.root!, sigmaThr: app.settings.sigmaThr,
-    normalLengthMm: p.normalMemberLengthMm, tolTipMm: tolT,
+    normalLengthMm: p.normalMemberLengthMm, tolTipMm: tolT, terms: TOWER_TERMS,
   });
   return { ...e, tolAngleDeg: tolA, tolTipMm: tolT };
 }
@@ -36,7 +51,7 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
     ? (ms.length ? 'REF_RECHECK' : 'REF')
     : (ms.some((m) => m.kind.startsWith('TGT')) ? 'TGT_RECHECK' : 'TGT_INITIAL');
   const back = isRef ? '#/' : '#/target';
-  const title = `${isRef ? '기준' : p.pieceNo} · ${pp.block.blockNo}`;
+  const title = isRef ? `기준 측정 ${pp.block.blockNo}` : `${p.pieceNo}  ${pp.block.blockNo}`;
   const flags: string[] = [];
   if (sensors.isSim) flags.push('SIM');
   const cs = calStatus();
@@ -97,7 +112,7 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
     if (saving) return;
     saving = true;
     cw?.destroy();
-    wrap.replaceChildren(h('div', { class: 'card center' }, h('p', null, '저장 중…')));
+    wrap.replaceChildren(h('div', { class: 'center' }, h('p', null, '저장하는 중')));
     try {
       const { mean, spreadDeg } = averagePoints(points.map((x) => x.uCorr));
       const uPiece = deviceToPiece(mean, p.alignCode);
@@ -148,7 +163,7 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
         else setTimeout(save, 300);
       },
     });
-    wrap.replaceChildren(h('div', { class: 'card' },
+    wrap.replaceChildren(h('div', null,
       total > 1 ? h('h3', null, `측정점 ${i + 1} / ${total}`) : null,
       i > 0 ? h('p', { class: 'warn-text' }, '같은 방법으로 normal 부재를 따라 다른 위치에 놓으세요.') : null,
       cw.el));
@@ -160,12 +175,10 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
   };
 
   return screen(title, back,
-    statusChips(),
+    cs.state !== 'ok' ? statusChips() : null,
     ...notes,
-    h('div', { class: 'card place' },
-      h('div', { class: 'place-title' }, isRef ? `${KIND_LABEL[kind]} — 기준 PIECE에 올려놓고 손을 떼세요` : `${KIND_LABEL[kind]} — 휴대폰을 올려놓고 손을 떼세요`),
-      svg(alignPicto(p.alignCode, 200))),
-    sensorGate(start));
+    memberGuide(isRef ? 'REFERENCE' : 'TARGET', p.alignCode, true),
+    h('div', { class: 'card' }, sensorGate(start)));
 }
 
 /** 실시간 맞춤 모드 */
@@ -230,7 +243,7 @@ export async function liveScreen(params: Record<string, string>): Promise<HTMLEl
         h('a', { class: 'btn primary', href: `#/measure/${p.id}` }, '가용접 후 다시 측정'),
         h('a', { class: 'btn', href: '#/target' }, '닫기')));
   };
-  return screen(`실시간 맞춤 · ${p.pieceNo}`, `#/piece/${p.id}`,
-    h('p', { class: 'hint' }, `${pathLabel(pp)} — 휴대폰을 올려 둔 채로 각도를 맞추세요. 숫자가 0에 가까워지면 녹색으로 바뀝니다.`),
+  return screen(`실시간 맞춤  ${p.pieceNo}`, `#/piece/${p.id}`,
+    h('p', { class: 'hint' }, `휴대폰을 수평판에 올려 둔 채로 맞추세요. 허용 범위에 들어오면 화면이 초록색으로 바뀝니다. (${pathLabel(pp)})`),
     sensorGate(start));
 }

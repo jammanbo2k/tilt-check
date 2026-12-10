@@ -1,6 +1,6 @@
 // 수정 가이드 3D 장면 + 2D 대체 뷰 + 뷰어 컴포넌트
 import { V3, DEG, add, scale, sub, normalize, rotateAbout, rotate, cross, norm } from '../math/vec';
-import { rootFrame, RootInfo, ResultCode } from '../math/compare';
+import { rootFrame, RootInfo, ResultCode, GuideTerms } from '../math/compare';
 import { AlignCode, deviceToPiece } from '../math/frames';
 import { Scene, Camera, render } from './r3d';
 import { h } from '../ui/dom';
@@ -17,12 +17,20 @@ export interface GuideParams {
   gapMm?: number;
   codes: ResultCode[];
   uPiece?: V3; // 대상 판독 상방 (중력 방향 표시용)
+  terms?: GuideTerms;
 }
+const T3 = (p: GuideParams) => ({
+  member: p.terms?.upVerb ? '수직판' : 'normal 부재',
+  top: p.terms?.top ?? '판 상단',
+  up: p.terms?.upVerb ? '위' : '돌출 쪽',
+  down: p.terms?.upVerb ? '아래' : '돌출 반대쪽',
+  side: p.terms?.upVerb ? '위 (수직판 쪽)' : '돌출 쪽',
+});
 
 export type Stage = 'HINGE' | 'TWIST' | 'ALL';
 
 const COL = {
-  shell: '#aab3bf', plate: '#f2a33a', member: '#d9861a', ghost: '#1f9d55', orig: '#6b7280',
+  shell: '#aab3bf', plate: '#f2a33a', member: '#c3d0e0', ghost: '#1f9d55', orig: '#6b7280',
   arrow: '#d62828', axis: '#2a6fbf', phone: '#1d2433', screen: '#7fb3ff', mark: '#111827', grav: '#7c3aed',
 };
 const n: V3 = [0, 0, 1];
@@ -52,16 +60,19 @@ function geometry(p: GuideParams): Geo {
   const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
   const extX = Math.max(...xs) - Math.min(...xs), extY = Math.max(...ys) - Math.min(...ys);
   const cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
-  const footY = cy + extY * 0.18;
-  const foot: V3 = [cx, footY, 0];
-  const footHalf: V3 = [Math.max(10, extX * 0.07), 0, 0];
+  // normal 부재 = 루트 반대쪽 변(h = H)에 선 수직판 (타워 브라켓 표준)
+  const memT = Math.max(8, Math.min(Lr, H) * 0.03);
+  const foot: V3 = add(scale(hh, H - memT / 2), [0, 0, 0]);
+  const footHalf: V3 = scale(r, Lr * 0.48);
   const Lvis = Math.min(p.normalLengthMm ?? H, 1.0 * Math.max(Lr, H));
   // 휴대폰: 정렬 변을 normal 부재(+Y)에 밀착
   const dUp = deviceToPiece([0, 1, 0], p.alignCode);
   const dRight = deviceToPiece([1, 0, 0], p.alignCode);
   const ps = Math.min(1, (0.75 * Math.min(extX, extY)) / 160);
   const halfAlongY = (Math.abs(dUp[1]) > 0.5 ? 75 : 35) * ps;
-  const phoneC: V3 = [cx, footY - 6 - halfAlongY, 1];
+  // 휴대폰 → 수직판 방향(+h)에 정렬 변이 닿도록
+  const phoneC: V3 = add(sub(foot, scale(hh, memT / 2 + 4 + halfAlongY)), [0, 0, 1]);
+  void cx; void cy;
   const gm = (p.root.gammaDeg ?? 90) * DEG;
   const ts = add(scale(hh, Math.cos(gm)), scale(n, Math.sin(gm)));
   const Ns = sub(scale(hh, Math.sin(gm)), scale(n, Math.cos(gm)));
@@ -94,11 +105,14 @@ function addBody(s: Scene, g: Geo, T: (p: V3) => V3, style: 'solid' | 'ghost' | 
     s.poly(back, COL.plate, {});
     for (let i = 0; i < 4; i++) s.poly([quad[i], quad[(i + 1) % 4], back[(i + 1) % 4], back[i]], COL.plate, {});
     // normal 부재: 기둥 (몸체에 붙어 함께 회전)
-    const fhx = g.footHalf[0], fy = 9;
-    const corners = (z: number): V3[] => [[-fhx, -fy], [fhx, -fy], [fhx, fy], [-fhx, fy]].map(([dx, dy]) => T(add(g.foot, [dx, dy, z])));
+    const th = scale(g.hh, g.t / 2);
+    const corners = (z: number): V3[] => [
+      add(sub(g.foot, g.footHalf), scale(th, -1)), add(add(g.foot, g.footHalf), scale(th, -1)),
+      add(add(g.foot, g.footHalf), th), add(sub(g.foot, g.footHalf), th),
+    ].map((q) => T(add(q, [0, 0, z])));
     const b0 = corners(0), b1 = corners(g.Lvis);
-    s.poly(b1, COL.member, { stroke: '#7a4a08', lineWidth: 1 });
-    for (let i = 0; i < 4; i++) s.poly([b0[i], b0[(i + 1) % 4], b1[(i + 1) % 4], b1[i]], COL.member, { stroke: '#7a4a08', lineWidth: 1 });
+    s.poly(b1, COL.member, { stroke: '#2a4d80', lineWidth: 1, alpha: 0.92 });
+    for (let i = 0; i < 4; i++) s.poly([b0[i], b0[(i + 1) % 4], b1[(i + 1) % 4], b1[i]], COL.member, { stroke: '#2a4d80', lineWidth: 1, alpha: 0.92 });
     // 휴대폰
     const pc = g.phoneC, U = g.phoneU, V = g.phoneV;
     const ph = [T(sub(sub(pc, U), V)), T(sub(add(pc, U), V)), T(add(add(pc, U), V)), T(add(sub(pc, U), V))];
@@ -111,7 +125,7 @@ function addBody(s: Scene, g: Geo, T: (p: V3) => V3, style: 'solid' | 'ghost' | 
     const col = style === 'ghost' ? COL.ghost : COL.orig;
     const dash = style === 'ghost' ? [] : [6, 5];
     s.poly(quad, 'none', { stroke: col, lineWidth: style === 'ghost' ? 2.5 : 1.5, dash, shade: false });
-    s.line(T(g.foot), T(add(g.foot, scale(n, g.Lvis))), col, { width: style === 'ghost' ? 3 : 1.5, dash });
+    s.poly(mem, 'none', { stroke: col, lineWidth: style === 'ghost' ? 2.5 : 1.5, dash, shade: false });
     if (style === 'ghost') s.poly(quad, COL.ghost, { alpha: 0.1, shade: false });
   }
   return { mem };
@@ -152,11 +166,12 @@ export function buildScene(p: GuideParams, stage: Stage, tAnim: number, k: numbe
   // 돌출 쪽 표시
   const corner = add(g.Eminus, scale(g.hh, g.H));
   s.arrow(corner, add(corner, scale(n, Math.max(g.Lr, g.H) * 0.25)), '#374151', { width: 3, head: 10 });
-  s.label({ p: add(corner, scale(n, Math.max(g.Lr, g.H) * 0.27)), text: '돌출 쪽', color: '#374151', size: 12 });
+  const tt = T3(p);
+  s.label({ p: add(corner, scale(n, Math.max(g.Lr, g.H) * 0.27)), text: tt.side, color: '#374151', size: 12 });
 
   // 라벨: 루트선, 판 상단, 루트 끝 이름
   s.label({ p: orig(scale(g.r, 0)), text: '루트선', color: COL.axis, size: 13, offset: [6, 18] });
-  s.label({ p: orig(g.top), text: '판 상단', color: '#7a4a08', size: 13, offset: [6, -6] });
+  if (stage === 'TWIST' || Math.abs(p.cRootDeg) < 0.01) s.label({ p: orig(g.top), text: tt.top, color: '#7a4a08', size: 13, offset: [6, -6] });
   s.label({ p: orig(g.Eplus), text: p.root.labelPlus || '+ 끝', color: '#b91c1c', size: 13, offset: [8, 16] });
   s.label({ p: orig(g.Eminus), text: p.root.labelMinus || '− 끝', color: COL.axis, size: 13, offset: [-8, 16], anchor: 'right' });
 
@@ -166,12 +181,12 @@ export function buildScene(p: GuideParams, stage: Stage, tAnim: number, k: numbe
     s.label({ p: scale(g.r, -g.Lr * 0.95), text: '회전축 = 루트선', color: COL.axis, size: 12, anchor: 'right', offset: [-4, -6] });
     const tgtTop = target(g.top);
     s.arrow(orig(g.top), tgtTop, COL.arrow, { width: 5 });
-    s.label({ p: tgtTop, text: `판 상단 ${amt(p.plateTopMm, p.cRootDeg)} ${p.cRootDeg > 0 ? '→ 돌출 쪽' : '→ 돌출 반대쪽'}`, color: COL.arrow, size: 15, offset: [10, -8] });
+    s.label({ p: tgtTop, text: `${tt.top} ${amt(p.plateTopMm, p.cRootDeg)} ${p.cRootDeg > 0 ? tt.up : tt.down}`, color: COL.arrow, size: 15, offset: [10, -8] });
   }
   if (stage !== 'HINGE' && Math.abs(p.cTwistDeg) >= 0.01) {
     const from = poseFn(g, cr, 0)(g.Eplus), to = target(g.Eplus);
     s.arrow(from, to, COL.arrow, { width: 5 });
-    s.label({ p: to, text: `${p.root.labelPlus || '+ 끝'} 끝 ${amt(p.twistShiftMm, p.cTwistDeg)} ${p.cTwistDeg > 0 ? '→ 돌출 반대쪽' : '→ 돌출 쪽'}`, color: COL.arrow, size: 15, offset: [10, 22] });
+    s.label({ p: to, text: `${p.root.labelPlus || '+ 끝'} 끝 ${amt(p.twistShiftMm, p.cTwistDeg)} ${p.cTwistDeg > 0 ? tt.down : tt.up}`, color: COL.arrow, size: 15, offset: [10, 22] });
     const pin = target(g.Eminus);
     s.poly(circlePts(pin, g.r, n, Math.max(g.Lr, g.H) * 0.025), '#111827', { shade: false });
     s.label({ p: pin, text: `${p.root.labelMinus || '− 끝'} 끝 고정`, color: '#111827', size: 13, anchor: 'right', offset: [-10, -10] });
@@ -183,6 +198,7 @@ export function buildScene(p: GuideParams, stage: Stage, tAnim: number, k: numbe
   // normal 부재 끝단
   const tip0 = add(g.foot, scale(n, g.Lvis));
   const tipT = target(tip0);
+  s.label({ p: orig(add(add(g.foot, g.footHalf), scale(n, g.Lvis * 0.85))), text: tt.member, color: '#7a4a08', size: 12, offset: [6, 0] });
   if (p.tipMm !== undefined && p.tipMm >= 0.05) {
     s.arrow(orig(tip0), tipT, '#9333ea', { width: 3, head: 10 });
     s.label({ p: tipT, text: `normal 부재 끝단 ${f1(p.tipMm)} mm${g.Lvis < (p.normalLengthMm ?? 0) ? ' (길이 축약 표시)' : ''}`, color: '#7e22ce', size: 12, offset: [8, -4] });
@@ -231,55 +247,65 @@ export function defaultCamera(p: GuideParams): Camera {
 // ───────────── 2D 대체 뷰 (SVG) ─────────────
 export function fallback2D(p: GuideParams, k: number): string {
   const R = p.root;
+  const tt = T3(p);
   const Lr = Math.max(50, R.lengthMm ?? 400), H = Math.max(50, R.heightMm ?? 300);
   const cr = p.cRootDeg * DEG * k, ch = p.cTwistDeg * DEG * k;
   const g = (R.gammaDeg ?? 90) * DEG;
-  const W = 320, Hh = 260;
-  // View A: 수평 = n(오른쪽 = 돌출 쪽), 수직 = h(위)  → 관찰자는 −r 끝 쪽에서 +r 방향으로 봄
-  const sA = (Hh * 0.62) / H;
-  const ox = W / 2, oy = Hh - 40;
-  const mapA = (nn: number, hh: number) => `${ox + nn * sA},${oy - hh * sA}`;
-  const topNow = [0, H], topT = [H * Math.sin(cr), H * Math.cos(cr)];
-  const shellPts: string[] = [];
+  const W = 320, Hh = 250;
+  // ① 옆모습: 관찰자는 +r 끝(휴대폰 기준 R.labelPlus) 쪽. 가로 = h(루트 → 수직판), 세로 = n(위)
+  const sA = (W * 0.62) / H;
+  const ox = 64, oy = Hh * 0.58;
+  const P = (hh: number, nn: number) => [ox + hh * sA, oy - nn * sA] as const;
+  const rot = (hh: number, nn: number, a: number) => [hh * Math.cos(a) - nn * Math.sin(a), hh * Math.sin(a) + nn * Math.cos(a)] as const;
   const Rs = R.radiusMm && R.radiusMm > 0 ? R.radiusMm : 2500;
+  const shell: string[] = [];
   for (let i = -10; i <= 10; i++) {
-    const sv = (i / 10) * H * 0.8;
-    const nn = sv * Math.sin(g) + ((sv * sv) / (2 * Rs)) * -Math.cos(g);
-    const hh = sv * Math.cos(g) + ((sv * sv) / (2 * Rs)) * Math.sin(g);
-    shellPts.push(mapA(nn, hh - 2));
+    const sv = (i / 10) * H * 0.55;
+    const c = (sv * sv) / (2 * Rs);
+    const hh = sv * Math.cos(g) + c * Math.sin(g) - 6;
+    const nn = sv * Math.sin(g) - c * Math.cos(g);
+    shell.push(P(hh, nn).join(','));
   }
+  const memH = H * 0.45;
+  const body = (a: number, cls: string) => {
+    const top = rot(H, 0, a), mt = rot(H, memH, a);
+    const [x0, y0] = P(0, 0), [x1, y1] = P(top[0], top[1]), [x2, y2] = P(mt[0], mt[1]);
+    return `<polyline class="${cls}" points="${x0},${y0} ${x1},${y1} ${x2},${y2}"/>`;
+  };
+  const t0 = P(H, 0), tT = P(...rot(H, 0, cr));
   const viewA = `<svg viewBox="0 0 ${W} ${Hh}" class="fb2d">
-    <text x="8" y="18" font-size="13" font-weight="700">① 경첩: ${esc(R.labelMinus)} 쪽에서 루트선 방향으로 본 모습</text>
-    <polyline points="${shellPts.join(' ')}" fill="none" stroke="#9aa3ad" stroke-width="5"/>
-    <line x1="${ox}" y1="${oy}" x2="${ox + topNow[0] * sA}" y2="${oy - topNow[1] * sA}" stroke="#6b7280" stroke-width="6" stroke-dasharray="6 5"/>
-    <line x1="${ox}" y1="${oy}" x2="${ox + topT[0] * sA}" y2="${oy - topT[1] * sA}" stroke="#1f9d55" stroke-width="8" opacity="0.85"/>
-    ${arrowSvg(ox + topNow[0] * sA, oy - topNow[1] * sA, ox + topT[0] * sA, oy - topT[1] * sA)}
-    <text x="${ox + topT[0] * sA + (cr >= 0 ? 10 : -10)}" y="${oy - topT[1] * sA - 6}" font-size="14" font-weight="700" fill="#d62828" text-anchor="${cr >= 0 ? 'start' : 'end'}">판 상단 ${amt(p.plateTopMm, p.cRootDeg)}</text>
-    <circle cx="${ox}" cy="${oy}" r="5" fill="#2a6fbf"/><text x="${ox + 8}" y="${oy + 18}" font-size="12" fill="#2a6fbf">루트선(회전축)</text>
-    <text x="${W - 8}" y="${Hh - 8}" font-size="12" text-anchor="end" fill="#374151">돌출 쪽 →</text>
-    <text x="8" y="${Hh - 8}" font-size="11" fill="#6b7280">점선=현재 · 초록=목표 · 각도 ×${k}</text>
+    <style>.fb2d .cur{fill:none;stroke:#6b7280;stroke-width:6;stroke-dasharray:6 5;stroke-linejoin:round}.fb2d .tgt{fill:none;stroke:#1f9d55;stroke-width:8;opacity:.85;stroke-linejoin:round}</style>
+    <text x="10" y="20" font-size="13" font-weight="700">① 판 기울이기: ${esc(R.labelPlus)} 쪽에서 본 옆모습</text>
+    <polyline points="${shell.join(' ')}" fill="none" stroke="#9aa3ad" stroke-width="7"/>
+    <text x="${ox + 10}" y="${oy - H * 0.55 * sA * 0.82}" font-size="12" fill="#4a5866">외판</text>
+    ${body(0, 'cur')}${body(cr, 'tgt')}
+    ${arrowSvg(t0[0], t0[1], tT[0], tT[1])}
+    <text x="${tT[0] - 4}" y="${tT[1] + (cr >= 0 ? -14 : 26)}" font-size="14" font-weight="800" fill="#d62828" text-anchor="end">${tt.top} ${amt(p.plateTopMm, p.cRootDeg)} ${cr >= 0 ? tt.up : tt.down}</text>
+    <text x="${P(H, memH)[0] + 8}" y="${P(H, memH)[1] + 12}" font-size="12" fill="#4a5866">${tt.member}</text>
+    <circle cx="${ox}" cy="${oy}" r="6" fill="#2a6fbf"/><text x="${ox + 10}" y="${oy + 20}" font-size="12" fill="#2a6fbf" font-weight="700">루트 (회전축)</text>
+    <text x="10" y="${Hh - 8}" font-size="11" fill="#6b7280">점선 = 지금, 초록 = 맞출 자세, 각도 ×${k} 과장</text>
   </svg>`;
-  // View B: 판 상단 쪽에서 루트선을 내려다봄 → 화면 오른쪽 = −r 끝, 위 = 돌출 쪽(n)
+  // ② 루트 끝 옮기기: 휴대폰 아랫변(루트) 쪽에서 본 모습. 가로 = r(휴대폰 기준 오른쪽 = 오른쪽), 세로 = n(위)
   const sB = (W * 0.56) / Lr;
-  const cxB = W / 2, cyB = Hh / 2 + 10;
-  const mapB = (a: number, nn: number) => [cxB - a * sB, cyB - nn * sB * 1] as const;
-  const endP = Lr / 2, endM = -Lr / 2;
+  const cxB = W / 2, cyB = Hh / 2 + 6;
+  const mapB = (a: number, nn: number) => [cxB + a * sB, cyB - nn * sB] as const;
+  const endM = -Lr / 2;
   const plusT = [endM + Lr * Math.cos(ch), -Lr * Math.sin(ch)];
-  const [pmx, pmy] = mapB(endM, 0), [ppx, ppy] = mapB(endP, 0), [ptx, pty] = mapB(plusT[0], plusT[1]);
+  const [pmx, pmy] = mapB(endM, 0), [ppx, ppy] = mapB(Lr / 2, 0), [ptx, pty] = mapB(plusT[0], plusT[1]);
   const viewB = `<svg viewBox="0 0 ${W} ${Hh}" class="fb2d">
-    <text x="8" y="18" font-size="13" font-weight="700">② 비틀기: 판 상단 쪽에서 루트선을 내려다본 모습</text>
-    <line x1="${mapB(endP * 1.2, 0)[0]}" y1="${cyB}" x2="${mapB(endM * 1.2, 0)[0]}" y2="${cyB}" stroke="#111827" stroke-width="2" stroke-dasharray="10 7"/>
-    <text x="8" y="38" font-size="11" fill="#111827">검은 점선 = 마킹선</text>
+    <text x="10" y="20" font-size="13" font-weight="700">② 루트 끝 옮기기: 휴대폰 아랫변 쪽에서 본 모습</text>
+    <text x="10" y="40" font-size="11" fill="#4a5866">검은 점선 = 마킹선 · 왼쪽/오른쪽은 휴대폰 기준</text>
+    <line x1="${mapB(-Lr * 0.62, 0)[0]}" y1="${cyB}" x2="${mapB(Lr * 0.62, 0)[0]}" y2="${cyB}" stroke="#111827" stroke-width="2" stroke-dasharray="10 7"/>
     <line x1="${pmx}" y1="${pmy}" x2="${ppx}" y2="${ppy}" stroke="#6b7280" stroke-width="6" stroke-dasharray="6 5"/>
     <line x1="${pmx}" y1="${pmy}" x2="${ptx}" y2="${pty}" stroke="#1f9d55" stroke-width="8" opacity="0.85"/>
     ${arrowSvg(ppx, ppy, ptx, pty)}
     <circle cx="${pmx}" cy="${pmy}" r="7" fill="#111827"/>
     <text x="${pmx}" y="${pmy + 28}" font-size="13" text-anchor="middle" font-weight="700">${esc(R.labelMinus)} 끝</text>
-    <text x="${pmx}" y="${pmy + 44}" font-size="12" text-anchor="middle">(고정)</text>
-    <text x="${ppx}" y="${ppy + 28}" font-size="13" text-anchor="middle" font-weight="700" fill="#b91c1c">${esc(R.labelPlus)} 끝</text>
-    <text x="${ptx}" y="${pty + (pty <= ppy ? -12 : 50)}" font-size="14" text-anchor="middle" font-weight="700" fill="#d62828">${amt(p.twistShiftMm, p.cTwistDeg)}</text>
-    <text x="${W - 8}" y="34" font-size="12" text-anchor="end" fill="#374151">↑ 돌출 쪽</text>
-    <text x="8" y="${Hh - 8}" font-size="11" fill="#6b7280">점선=현재 · 초록=목표 · 각도 ×${k}</text>
+    <text x="${pmx}" y="${pmy + 44}" font-size="12" text-anchor="middle">고정</text>
+    <text x="${ppx}" y="${ppy + (pty <= ppy ? 28 : -14)}" font-size="13" text-anchor="middle" font-weight="700" fill="#b91c1c">${esc(R.labelPlus)} 끝</text>
+    <text x="${ptx}" y="${pty + (pty <= ppy ? -12 : 26)}" font-size="14" text-anchor="middle" font-weight="800" fill="#d62828">${amt(p.twistShiftMm, p.cTwistDeg)} ${pty <= ppy ? tt.up : tt.down}</text>
+    <text x="${W - 10}" y="${Hh - 30}" font-size="12" text-anchor="end" fill="#374151">↑ ${tt.side}</text>
+    <text x="10" y="${Hh - 8}" font-size="11" fill="#6b7280">점선 = 지금, 초록 = 맞출 자세, 각도 ×${k} 과장</text>
   </svg>`;
   return viewA + viewB;
 }
@@ -316,7 +342,7 @@ export function guideViewer(p: GuideParams, opts: { initialStage?: Stage } = {})
   const legend = h('div', { class: 'legend' },
     h('span', { class: 'lg plate' }, '현재→이동'), h('span', { class: 'lg ghost' }, '목표(평행)'), h('span', { class: 'lg orig' }, '현재 위치'), h('span', { class: 'lg arrow' }, '움직일 방향'));
   const wrap = h('div', { class: 'guide-viewer' },
-    h('div', { class: 'segbar' }, mkStage('HINGE', '1 판 기울이기', hasHinge), mkStage('TWIST', `${hasHinge ? 2 : 1} 루트 끝 옮기기`, hasTwist), mkStage('ALL', '전체 보기', true)),
+    h('div', { class: 'segbar' }, mkStage('HINGE', '1 기울이기', hasHinge), mkStage('TWIST', `${hasHinge ? 2 : 1} 루트 끝`, hasTwist), mkStage('ALL', '전체', true)),
     h('div', { class: 'stage-wrap' }, canvas, fb, badge),
     legend,
     h('div', { class: 'row gap' }, playBtn, resetBtn, modeBtn),

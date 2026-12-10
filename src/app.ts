@@ -9,6 +9,7 @@ import { resultScreen } from './ui/screens/result';
 import { recordsScreen } from './ui/screens/records';
 import { settingsScreen, diagScreen } from './ui/screens/settings';
 import { mountSimPanel } from './ui/simPanel';
+import { guideScreen } from './ui/screens/guide';
 import { sensors } from './sensor/hub';
 import { requestPersistence } from './db/repo';
 import { runSync } from './sync/sync';
@@ -27,6 +28,7 @@ route('/result/:id', resultScreen);
 route('/records', recordsScreen);
 route('/settings', settingsScreen);
 route('/diag', diagScreen);
+route('/guide', guideScreen);
 
 async function main() {
   await loadState();

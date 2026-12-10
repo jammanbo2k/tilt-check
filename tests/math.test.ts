@@ -252,3 +252,16 @@ test('루트 끝 이름 자동: 표준(윗변 밀착, 루트=휴대폰 쪽 변)�
   const l = autoRootLabels('TOP', 'X+'); // r = +Y → 휴대폰 윗변 쪽
   assert.equal(l.labelPlus, '휴대폰 윗변 쪽');
 });
+
+test('현장 용어(타워 브라켓): 올리세요/내리세요 문장과 을/를', () => {
+  const terms = { top: '수직판 쪽 끝', up: '위로', down: '아래로', upVerb: '올리세요', downVerb: '내리세요' };
+  const root = { edge: 'Y-' as const, labelPlus: '오른쪽', labelMinus: '왼쪽' };
+  const base = rotMat([1, 0, 0], 10 * DEG);
+  const { uRef, uTgt } = tgtWith(0.6, -0.4, { ...baseRoot, ...root } as any, base);
+  const e = evaluate({ uRef, uTgt, tolAngleDeg: 0.3, sigmaThr: 0.26, root, terms });
+  const hs = e.steps.find((s) => s.kind === 'HINGE')!;
+  const ts = e.steps.find((s) => s.kind === 'TWIST')!;
+  // 과회전 +0.6 → 수정 −0.6 → 수직판 쪽 끝을 내림 / 비틀기 과회전 −0.4 → 수정 +0.4 → +r 끝이 −n = 내림
+  assert.ok(/^루트는 그대로 두고, 수직판 쪽 끝을 0\.6\d° 내리세요$/.test(hs.text), hs.text);
+  assert.ok(/^왼쪽 루트 끝은 고정하고, 오른쪽 루트 끝을 0\.4\d° 내리세요$/.test(ts.text), ts.text);
+});
