@@ -195,3 +195,16 @@ ol.reps { font-size: .9rem; }
 .sv { width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
 .simbtn { background: #374151; color: #fff; border: 1px solid #6b7280; border-radius: 6px; padding: 4px 8px; font-size: .75rem; cursor: pointer; }
 .simbtn.on { background: #f59e0b; color: #111; }
+
+/* v1.1 간소화 화면 */
+.block-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #111827; color: #fff; border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; text-decoration: none; }
+.block-card small { display: block; color: #9ca3af; font-size: .75rem; }
+.block-card b { font-size: 1.25rem; }
+.block-card .btn { background: #fff; }
+.block-card.empty { background: #fff4d6; color: #5a3300; border: 2px solid #f59e0b; }
+input.piece-input { font-size: 2rem; font-weight: 800; min-height: 72px; text-align: center; letter-spacing: 1px; }
+.place-title { font-weight: 800; font-size: 1.05rem; text-align: center; }
+.v-sub { font-size: 1.1rem; font-weight: 700; opacity: .95; }
+.hidden-file { display: none; }
+button.list-item.as-btn { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--line); font: inherit; text-align: left; cursor: pointer; }
+details.more > summary { font-weight: 800; min-height: 44px; display: flex; align-items: center; cursor: pointer; }

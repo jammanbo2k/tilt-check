@@ -1,5 +1,5 @@
 // 서비스워커 (build.mjs가 버전·파일 목록을 채움) — 앱 셸 전체 프리캐시, 캐시 우선
-const VERSION = 'c41abf6da950';
+const VERSION = 'e163f5a1d963';
 const CACHE = 'tilt-check-' + VERSION;
 const FILES = ["./","./app.js","./icons/icon-192.png","./icons/icon-512.png","./icons/icon.svg","./index.html","./manifest.webmanifest","./styles.css"];
 
