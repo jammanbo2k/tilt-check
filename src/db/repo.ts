@@ -1,0 +1,163 @@
+// 저장소: 마스터·측정·보정·설정 + 동기화 outbox 적재
+import { put, get, getAll, byIndex, oneByIndex, uuid } from './idb';
+import {
+  Hull, Block, Piece, Device, Calibration, Measurement, Attachment, OutboxItem, Settings,
+  DEFAULT_SETTINGS, EntityName,
+} from './types';
+
+export const normNo = (s: string) => s.trim().toUpperCase().replace(/\s+/g, ' ');
+
+// ── 설정 ──
+let settingsCache: Settings | null = null;
+export async function getSettings(): Promise<Settings> {
+  if (settingsCache) return settingsCache;
+  const row = await get<{ key: string; value: Settings }>('kv', 'settings');
+  settingsCache = { ...DEFAULT_SETTINGS, ...(row?.value ?? {}) };
+  return settingsCache;
+}
+/** 백업 복원 후 캐시 무효화 */
+export function invalidateSettings() { settingsCache = null; }
+export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
+  // 같은 객체를 갱신해 app.settings 참조가 항상 최신값을 보게 한다
+  const s = Object.assign(await getSettings(), patch);
+  await put('kv', { key: 'settings', value: { ...s } });
+  return s;
+}
+
+// ── outbox ──
+async function enqueue(entity: EntityName, entityId: string, payload: any, updatedAt: number) {
+  const item: OutboxItem = {
+    id: uuid(), entity, entityId, op: 'upsert', payload, updatedAt, attempts: 0, createdAt: Date.now(),
+  };
+  await put('outbox', item);
+}
+
+// ── 기기 ──
+export async function getDevice(): Promise<Device | undefined> {
+  const row = await get<{ key: string; value: string }>('kv', 'deviceId');
+  if (!row) return undefined;
+  return get<Device>('devices', row.value);
+}
+export async function saveDevice(d: Device) {
+  await put('devices', d);
+  await put('kv', { key: 'deviceId', value: d.id });
+  await enqueue('device', d.id, d, Date.now());
+}
+export async function newDevice(partial: Partial<Device>): Promise<Device> {
+  const d: Device = {
+    id: uuid(), label: partial.label ?? '내 휴대폰', axisSign: partial.axisSign ?? 1, g0: partial.g0 ?? 9.80665,
+    userAgent: navigator.userAgent, createdAt: Date.now(),
+  };
+  await saveDevice(d);
+  return d;
+}
+
+// ── 보정 ──
+export async function saveCalibration(c: Omit<Calibration, 'id' | 'createdAt'>): Promise<Calibration> {
+  const cal: Calibration = { ...c, id: uuid(), createdAt: Date.now() };
+  await put('calibrations', cal);
+  await enqueue('calibration', cal.id, cal, cal.createdAt);
+  return cal;
+}
+export async function latestCalibration(deviceId: string, profile: string): Promise<Calibration | undefined> {
+  const all = await byIndex<Calibration>('calibrations', 'deviceId', deviceId);
+  return all.filter((c) => c.mountProfile === profile).sort((a, b) => b.createdAt - a.createdAt)[0];
+}
+export async function getCalibration(id: string) {
+  return get<Calibration>('calibrations', id);
+}
+
+// ── 호선/블록/PIECE ──
+export async function findOrCreateHull(hullNo: string): Promise<Hull> {
+  const no = normNo(hullNo);
+  const ex = await oneByIndex<Hull>('hulls', 'hullNo', no);
+  if (ex) return ex;
+  const h: Hull = { id: uuid(), hullNo: no, createdAt: Date.now(), updatedAt: Date.now() };
+  await put('hulls', h);
+  await enqueue('hull', h.id, h, h.updatedAt);
+  return h;
+}
+export async function findOrCreateBlock(hullId: string, blockNo: string): Promise<Block> {
+  const no = normNo(blockNo);
+  const ex = await oneByIndex<Block>('blocks', 'hullBlock', [hullId, no]);
+  if (ex) return ex;
+  const b: Block = { id: uuid(), hullId, blockNo: no, createdAt: Date.now(), updatedAt: Date.now() };
+  await put('blocks', b);
+  await enqueue('block', b.id, b, b.updatedAt);
+  return b;
+}
+export async function findPiece(blockId: string, pieceNo: string): Promise<Piece | undefined> {
+  return oneByIndex<Piece>('pieces', 'blockPiece', [blockId, normNo(pieceNo)]);
+}
+export async function savePiece(p: Piece): Promise<Piece> {
+  p.pieceNo = normNo(p.pieceNo);
+  const dup = await findPiece(p.blockId, p.pieceNo);
+  if (dup && dup.id !== p.id) throw new Error('같은 호선·블록에 이미 등록된 PIECE 번호입니다.');
+  p.updatedAt = Date.now();
+  await put('pieces', p);
+  await enqueue('piece', p.id, p, p.updatedAt);
+  return p;
+}
+export const getPiece = (id: string) => get<Piece>('pieces', id);
+export const getBlock = (id: string) => get<Block>('blocks', id);
+export const getHull = (id: string) => get<Hull>('hulls', id);
+export const listHulls = () => getAll<Hull>('hulls');
+export const listBlocks = (hullId: string) => byIndex<Block>('blocks', 'hullId', hullId);
+export const listPieces = (blockId: string) => byIndex<Piece>('pieces', 'blockId', blockId);
+export const listAllPieces = () => getAll<Piece>('pieces');
+export const listTargetsOf = (refPieceId: string) => byIndex<Piece>('pieces', 'refPieceId', refPieceId);
+export async function listReferencePieces(): Promise<Piece[]> {
+  return byIndex<Piece>('pieces', 'role', 'REFERENCE');
+}
+
+export interface PiecePath { hull: Hull; block: Block; piece: Piece }
+export async function piecePath(p: Piece): Promise<PiecePath> {
+  const block = (await getBlock(p.blockId))!;
+  const hull = (await getHull(block.hullId))!;
+  return { hull, block, piece: p };
+}
+export const pathLabel = (pp: PiecePath) => `${pp.hull.hullNo} / ${pp.block.blockNo} / ${pp.piece.pieceNo}`;
+
+// ── 측정 (append-only) ──
+export async function addMeasurement(m: Omit<Measurement, 'id' | 'createdAt' | 'syncState'>): Promise<Measurement> {
+  const meas: Measurement = { ...m, id: uuid(), createdAt: Date.now(), syncState: 'PENDING' };
+  await put('measurements', meas);
+  await enqueue('measurement', meas.id, meas, meas.createdAt);
+  return meas;
+}
+export const getMeasurement = (id: string) => get<Measurement>('measurements', id);
+export async function measurementsOf(pieceId: string): Promise<Measurement[]> {
+  const all = await byIndex<Measurement>('measurements', 'pieceId', pieceId);
+  return all.sort((a, b) => a.createdAt - b.createdAt);
+}
+export const listAllMeasurements = () => getAll<Measurement>('measurements');
+
+/** 가장 최근의 기준 측정 (REF / REF_RECHECK) */
+export async function latestRef(refPieceId: string): Promise<Measurement | undefined> {
+  const ms = await measurementsOf(refPieceId);
+  return ms.filter((m) => m.kind === 'REF' || m.kind === 'REF_RECHECK').pop();
+}
+export async function setMeasurementSyncState(id: string, state: Measurement['syncState']) {
+  const m = await getMeasurement(id);
+  if (m) {
+    m.syncState = state;
+    await put('measurements', m);
+  }
+}
+
+// ── 첨부 ──
+export async function addAttachment(measurementId: string, blob: Blob): Promise<Attachment> {
+  const a: Attachment = { id: uuid(), measurementId, blob, mime: blob.type || 'image/jpeg', createdAt: Date.now(), syncState: 'PENDING' };
+  await put('attachments', a);
+  await enqueue('attachment', a.id, { id: a.id, measurementId, mime: a.mime, createdAt: a.createdAt }, a.createdAt);
+  return a;
+}
+export const attachmentsOf = (measurementId: string) => byIndex<Attachment>('attachments', 'measurementId', measurementId);
+
+// ── 저장소 보존 요청 ──
+export async function requestPersistence(): Promise<boolean> {
+  try {
+    if (navigator.storage?.persist) return await navigator.storage.persist();
+  } catch { /* noop */ }
+  return false;
+}

@@ -1,0 +1,240 @@
+// 설정 / 내보내기·백업 / 진단
+import { h, toast, field, numInput, numVal, fmt, ask, svg } from '../dom';
+import { screen, sensorGate } from '../layout';
+import { app, loadState } from '../state';
+import { saveSettings, saveDevice, listHulls, listBlocks, invalidateSettings } from '../../db/repo';
+import { clearAll } from '../../db/idb';
+import { Settings } from '../../db/types';
+import { buildRows, toCSV, toXLSX, EXPORT_HEADERS, backupJSON, restoreJSON, download } from '../../export/export';
+import { runSync, pendingCount } from '../../sync/sync';
+import { go, onLeave } from '../router';
+import { captureWidget } from '../capture';
+import { deviceToPiece } from '../../math/frames';
+import { evaluate, rootFrame } from '../../math/compare';
+import { angleBetweenDeg, V3 } from '../../math/vec';
+import { sensors } from '../../sensor/hub';
+import { rootPicto } from '../pictos';
+
+type NumKey = { [K in keyof Settings]: Settings[K] extends number ? K : never }[keyof Settings];
+
+export async function settingsScreen(): Promise<HTMLElement> {
+  const s = app.settings;
+  const nums: [NumKey, string, string?][] = [
+    ['tolAngleDeg', '기본 허용 각도 (°)'], ['tolTipMm', '기본 허용 끝단 변위 (mm)'],
+    ['tolMarkMm', '기본 허용 마킹 이탈 (mm)'], ['tolGapMm', '기본 허용 루트 갭 (mm)'],
+    ['refValidityMin', '기준 측정 유효시간 (분)'], ['calValidityHours', '보정 유효기간 (시간)'],
+    ['driftThrDeg', '자세 드리프트 경고 (°)'], ['alphaWarnDeg', '급경사 경고 기울기 (°)'],
+    ['sigmaThr', '관측성 임계값 σ', 'sin15° = 0.26'],
+    ['windowMs', '평균 창 (ms)'], ['motionThrDeg', '움직임 판정 표준편차 (°)'], ['semThrDeg', '평균 표준오차 기준 (°)'],
+    ['holdMs', '안정 유지 시간 (ms)'], ['stabilityTimeoutS', '안정 대기 경고 (초)'],
+    ['multiPointCount', '기본 측정점 수'], ['multiPointSpreadDeg', '면 변형 의심 점간 편차 (°)'],
+    ['calResidualThrDeg', '보정 잔차 경고 (°)'], ['backupRemindDays', '백업 권고 주기 (일)'],
+  ];
+  const numEls = nums.map(([k, label, hint]) => {
+    const i = numInput(s[k] as number);
+    i.dataset.key = k;
+    return field(label, i, hint);
+  });
+  const insp = h('input', { value: s.inspector }) as HTMLInputElement;
+  const devName = h('input', { value: app.device?.label ?? '' }) as HTMLInputElement;
+  const prof = h('select', null, s.mountProfiles.map((p) => h('option', { value: p, selected: p === s.mountProfile }, p))) as HTMLSelectElement;
+  const profNew = h('input', { placeholder: '새 프로파일 이름' }) as HTMLInputElement;
+  const auto = h('input', { type: 'checkbox', checked: s.autoCapture }) as HTMLInputElement;
+  const sound = h('input', { type: 'checkbox', checked: s.sound }) as HTMLInputElement;
+  const rx = (k: 'hullRegex' | 'blockRegex' | 'pieceRegex') => { const i = h('input', { value: s[k], placeholder: '비우면 자유 입력' }) as HTMLInputElement; i.dataset.key = k; return i; };
+  const rxEls = [rx('hullRegex'), rx('blockRegex'), rx('pieceRegex')];
+  const url = h('input', { value: s.syncUrl, placeholder: 'https://서버주소  (개발용: mock:)' }) as HTMLInputElement;
+  const token = h('input', { value: s.syncToken, type: 'password' }) as HTMLInputElement;
+
+  const save = async () => {
+    const patch: Partial<Settings> = {};
+    for (const el of numEls) {
+      const i = el.querySelector('input')!;
+      const v = numVal(i);
+      if (v !== undefined && isFinite(v)) (patch as any)[i.dataset.key!] = v;
+    }
+    for (const i of rxEls) {
+      try { if (i.value) new RegExp(i.value); } catch { return toast(`정규식 오류: ${i.value}`, 'err'); }
+      (patch as any)[i.dataset.key!] = i.value;
+    }
+    const profiles = [...s.mountProfiles];
+    if (profNew.value.trim() && !profiles.includes(profNew.value.trim())) profiles.push(profNew.value.trim());
+    Object.assign(patch, {
+      inspector: insp.value.trim(), mountProfile: profNew.value.trim() || prof.value, mountProfiles: profiles,
+      autoCapture: auto.checked, sound: sound.checked, syncUrl: url.value.trim(), syncToken: token.value,
+    });
+    await saveSettings(patch);
+    if (app.device && devName.value.trim()) { app.device.label = devName.value.trim(); await saveDevice(app.device); }
+    await loadState();
+    toast('설정을 저장했습니다.', 'ok');
+    go('#/settings');
+  };
+
+  // 내보내기
+  const hulls = await listHulls();
+  const scopeHull = h('select', null, h('option', { value: '' }, '전체 호선'), hulls.map((x) => h('option', { value: x.id }, x.hullNo))) as HTMLSelectElement;
+  const scopeBlock = h('select', null, h('option', { value: '' }, '전체 블록')) as HTMLSelectElement;
+  scopeHull.addEventListener('change', async () => {
+    scopeBlock.replaceChildren(h('option', { value: '' }, '전체 블록'));
+    if (scopeHull.value) for (const b of await listBlocks(scopeHull.value)) scopeBlock.append(h('option', { value: b.id }, b.blockNo));
+  });
+  const from = h('input', { type: 'date' }) as HTMLInputElement;
+  const to = h('input', { type: 'date' }) as HTMLInputElement;
+  const scope = () => ({
+    hullId: scopeHull.value || undefined, blockId: scopeBlock.value || undefined,
+    from: from.value ? new Date(from.value + 'T00:00:00').getTime() : undefined,
+    to: to.value ? new Date(to.value + 'T23:59:59').getTime() : undefined,
+  });
+  const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  const exp = async (kind: 'xlsx' | 'csv') => {
+    const rows = await buildRows(scope());
+    if (!rows.length) return toast('내보낼 측정이 없습니다.', 'warn');
+    const blob = kind === 'xlsx' ? await toXLSX('TILT CHECK', EXPORT_HEADERS, rows) : toCSV(EXPORT_HEADERS, rows);
+    download(blob, `tilt-check_${stamp()}.${kind}`);
+    await saveSettings({ lastExportAt: Date.now() });
+    toast(`${rows.length}건 내보냄`, 'ok');
+  };
+  const restoreIn = h('input', { type: 'file', accept: 'application/json,.json' }) as HTMLInputElement;
+  restoreIn.addEventListener('change', async () => {
+    const f = restoreIn.files?.[0];
+    if (!f) return;
+    const mode = await ask('백업 복원', '기존 데이터와 합칠까요, 모두 지우고 바꿀까요?', [
+      { label: '합치기', value: 'merge', kind: 'primary' }, { label: '모두 바꾸기', value: 'replace', kind: 'danger' }, { label: '취소', value: '' }]);
+    if (!mode) return;
+    try {
+      const n = await restoreJSON(f, mode as any);
+      invalidateSettings();
+      await loadState();
+      toast(`${n}개 항목을 복원했습니다.`, 'ok');
+      go('#/');
+    } catch (e: any) { toast(String(e.message ?? e), 'err'); }
+  });
+  const pend = await pendingCount();
+  const syncBtn = h('button', { class: 'btn', onclick: async () => {
+    if (!app.device) return;
+    await save();
+    const r = await runSync(app.device.id);
+    if (r.error) toast(r.error, 'err', 5000); else toast(`보냄 ${r.pushed} · 받음 ${r.pulled}`, 'ok');
+  } }, '지금 동기화');
+
+  return screen('설정', '#/',
+    h('div', { class: 'card' }, h('h3', null, '측정자·기기'),
+      field('측정자', insp), field('기기 이름', devName),
+      field('장착 프로파일', prof, '프로파일을 바꾸면 그 프로파일의 보정값을 씁니다.'), field('프로파일 추가', profNew),
+      h('label', { class: 'check' }, auto, h('span', null, '안정되면 자동 캡처')),
+      h('label', { class: 'check' }, sound, h('span', null, '소리 알림'))),
+    h('div', { class: 'card' }, h('h3', null, '허용치·측정 조건'), h('div', { class: 'grid2f' }, numEls)),
+    h('div', { class: 'card' }, h('h3', null, '번호 형식 (정규식)'), field('호선', rxEls[0]), field('블록', rxEls[1]), field('PIECE', rxEls[2])),
+    h('div', { class: 'card' }, h('h3', null, '동기화'),
+      field('서버 주소', url, '규격: docs/sync-api.yaml'), field('토큰', token),
+      h('p', { class: 'muted' }, `대기 ${pend}건 · 마지막 동기화 ${s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleString() : '없음'}`), syncBtn),
+    h('div', { class: 'sticky-actions' }, h('button', { class: 'btn primary big', onclick: save }, '설정 저장')),
+    h('div', { class: 'card' }, h('h3', null, '내보내기'),
+      h('div', { class: 'grid2f' }, scopeHull, scopeBlock, field('시작일', from), field('종료일', to)),
+      h('div', { class: 'row gap' }, h('button', { class: 'btn primary', onclick: () => exp('xlsx') }, '엑셀(XLSX)'), h('button', { class: 'btn', onclick: () => exp('csv') }, 'CSV'))),
+    h('div', { class: 'card' }, h('h3', null, '백업·복원'),
+      h('button', { class: 'btn', onclick: async () => { download(await backupJSON(), `tilt-check_backup_${stamp()}.json`); await saveSettings({ lastExportAt: Date.now() }); } }, '전체 백업 (JSON)'),
+      field('백업 파일 복원', restoreIn)),
+    h('div', { class: 'card' }, h('h3', null, '진단'), h('a', { class: 'btn', href: '#/diag' }, '진단 메뉴 열기')),
+    h('div', { class: 'card danger-zone' }, h('h3', null, '데이터 초기화'),
+      h('button', { class: 'btn danger', onclick: async () => {
+        const v = await ask('모든 데이터 삭제', '이 기기의 모든 측정·PIECE·보정·설정을 지웁니다. 먼저 백업하세요.', [{ label: '삭제', value: 'y', kind: 'danger' }, { label: '취소', value: '' }]);
+        if (v !== 'y') return;
+        await clearAll();
+        location.reload();
+      } }, '모든 데이터 삭제')));
+}
+
+// ───────────── 진단 ─────────────
+export function diagScreen(): HTMLElement {
+  const body = h('div');
+  const menu = () => body.replaceChildren(
+    h('div', { class: 'card' }, h('h3', null, '반복성 진단'), h('p', null, '같은 면에서 휴대폰을 들었다 놓기를 반복해 판독값의 흩어짐을 봅니다. 돌출부 흔들림도 여기서 드러납니다.'), h('button', { class: 'btn primary', onclick: repeat }, '시작')),
+    h('div', { class: 'card' }, h('h3', null, '현장 부호 검증 (1 mm 심)'), h('p', null, '평판에 1 mm 심을 끼워 앱의 수정 방향 안내가 맞는지 확인합니다. 설치 직후와 기기 교체 시 꼭 해 보세요.'), h('button', { class: 'btn primary', onclick: signCheck }, '시작')),
+    h('div', { class: 'card' }, h('h3', null, '센서 정보'), sensorGate(() => sensorInfo())),
+    h('div', { class: 'card' }, h('h3', null, '가상 센서 (교육·시연용)'),
+      h('p', { class: 'muted' }, sensors.isSim ? '지금 가상 센서로 동작 중입니다. 측정 기록에 「시뮬레이터 측정」이 표시됩니다.' : '실제 센서로 동작 중입니다.'),
+      h('button', { class: 'btn', onclick: () => { sensors.setSim(!sensors.isSim); location.href = location.pathname + '#/'; location.reload(); } }, sensors.isSim ? '실제 센서로 전환' : '가상 센서로 전환')));
+
+  let cw: ReturnType<typeof captureWidget> | null = null;
+  onLeave(() => cw?.destroy());
+
+  const repeat = () => {
+    const vals: V3[] = [];
+    const list = h('ol', { class: 'reps' });
+    const stat = h('p', { class: 'big-num small' }, '—');
+    const run = () => {
+      cw?.destroy();
+      cw = captureWidget({ buttonLabel: '캡처', onCapture: (pt) => {
+        vals.push(pt.uCorr);
+        const d = angleBetweenDeg(vals[0], pt.uCorr);
+        list.append(h('li', null, `첫 값 대비 ${fmt(d, 3)}°`));
+        if (vals.length > 1) {
+          const ds = vals.map((v) => angleBetweenDeg(vals[0], v));
+          const mean = ds.reduce((a, b) => a + b, 0) / ds.length;
+          const sd = Math.sqrt(ds.reduce((a, b) => a + (b - mean) ** 2, 0) / (ds.length - 1));
+          stat.textContent = `${vals.length}회 · 표준편차 ${fmt(sd, 3)}° · 최대 ${fmt(Math.max(...ds), 3)}°`;
+        }
+        setTimeout(() => { holder.replaceChildren(h('p', null, '휴대폰을 들었다가 같은 자리·같은 방향으로 다시 놓으세요.'), (run(), cw!.el)); }, 1200);
+      } });
+    };
+    const holder = h('div');
+    run();
+    holder.append(cw!.el);
+    body.replaceChildren(sensorGate(() => h('div', { class: 'card' }, h('h3', null, '반복성 진단'), stat, holder, list, h('button', { class: 'btn', onclick: menu }, '끝내기')) as HTMLElement));
+  };
+
+  const signCheck = () => {
+    const width = numInput(200, { min: 20 });
+    const shim = numInput(1, { min: 0.1, step: 0.1 });
+    let refU: V3 | null = null;
+    const root = { edge: 'Y-' as const, lengthMm: 300, heightMm: 200, gammaDeg: 90, tolMarkMm: 99, tolGapMm: 99, labelPlus: '오른쪽', labelMinus: '왼쪽' };
+    const step1 = () => {
+      cw?.destroy();
+      cw = captureWidget({ align: 'TOP', buttonLabel: '기준 캡처', onCapture: (pt) => { refU = deviceToPiece(pt.uCorr, 'TOP'); setTimeout(step2, 800); } });
+      body.replaceChildren(h('div', { class: 'card' },
+        h('h3', null, '1. 평판 위 기준 측정'),
+        svg(rootPicto('Y-', { align: 'TOP', labelPlus: '오른쪽', labelMinus: '왼쪽', size: 200 })),
+        h('p', null, '평판(지그판 등)을 바닥에 놓고, 그 위에 휴대폰을 화면 위로·윗변이 먼 쪽을 향하게 놓습니다. 그림의 파란 변(가까운 변)이 루트 역할, 위쪽 막대 방향이 먼 변입니다.'),
+        field('평판 폭: 가까운 변 → 먼 변 (mm)', width), field('심 두께 (mm)', shim), cw.el));
+    };
+    const step2 = () => {
+      cw?.destroy();
+      cw = captureWidget({ align: 'TOP', buttonLabel: '심 삽입 후 캡처', onCapture: (pt) => {
+        const u = deviceToPiece(pt.uCorr, 'TOP');
+        const H = numVal(width) ?? 200, t = numVal(shim) ?? 1;
+        const e = evaluate({ uRef: refU!, uTgt: u, normalLengthMm: 100, tolAngleDeg: 0.0001, tolTipMm: 0.0001, sigmaThr: 0.26, root: { ...root, heightMm: H } });
+        const hs = e.steps.find((x) => x.kind === 'HINGE');
+        const dirOk = e.cRootDeg < 0;
+        const magOk = Math.abs(e.plateTopMm - t) <= Math.max(0.3, t * 0.35);
+        body.replaceChildren(h('div', { class: 'card' },
+          h('h3', null, '결과'),
+          h('p', null, '앱 안내: ', h('b', null, hs?.text ?? '(수정 없음)')),
+          h('p', null, `기대: 「판 상단을 normal 부재 돌출 반대쪽으로 약 ${t.toFixed(1)} mm」`),
+          h('div', { class: `verdict ${dirOk && magOk ? 'pass' : 'fail'}` }, h('div', { class: 'v-ico' }, dirOk && magOk ? '✔' : '✖'),
+            h('div', { class: 'v-title' }, dirOk ? (magOk ? '방향·크기 일치' : '방향 일치, 크기 차이 — 평판 폭·심 두께 확인') : '방향 불일치 — 축 부호 설정 확인 필요')),
+          h('button', { class: 'btn', onclick: menu }, '진단 메뉴로')));
+      } });
+      body.replaceChildren(h('div', { class: 'card' }, h('h3', null, '2. 먼 변 밑에 심 끼우기'), h('p', null, '휴대폰 위치는 그대로 두고, 평판의 먼 변(위쪽 막대 쪽) 밑에 심을 끼우세요.'), cw.el));
+    };
+    body.replaceChildren(sensorGate(() => { step1(); }));
+  };
+
+  const sensorInfo = (): HTMLElement => {
+    const out = h('pre', { class: 'mono' }, '…');
+    let n = 0, t0 = performance.now();
+    const unsub = sensors.subscribe((a) => {
+      n++;
+      const t = performance.now();
+      if (t - t0 > 500) {
+        out.textContent = `소스: ${sensors.isSim ? '시뮬레이터' : 'DeviceMotion'}\n샘플률: ${(n / ((t - t0) / 1000)).toFixed(0)} Hz\n축 부호: ${sensors.axisSign}\ng0: ${app.device?.g0.toFixed(3) ?? '-'}\nax ${a[0].toFixed(3)}  ay ${a[1].toFixed(3)}  az ${a[2].toFixed(3)}\n보정: ${app.cal ? `ox ${app.cal.ox.toFixed(3)}°, oy ${app.cal.oy.toFixed(3)}°` : '없음'}\n루트 좌표 검사: r(Y-)=${rootFrame('Y-').r.map((x) => x.toFixed(0)).join(',')}`;
+        n = 0; t0 = t;
+      }
+    });
+    onLeave(unsub);
+    return out;
+  };
+
+  menu();
+  return screen('진단', '#/', body);
+}

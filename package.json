@@ -1,0 +1,21 @@
+{
+  "name": "tilt-check",
+  "version": "1.0.0",
+  "private": true,
+  "description": "선각 외판 PIECE 평행도 확인용 휴대폰 TILT CHECK PWA",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --serve",
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "jszip": "^3.10.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.6.0"
+  }
+}

@@ -1,0 +1,149 @@
+openapi: 3.0.3
+info:
+  title: TILT CHECK 동기화 API
+  version: 1.0.0
+  description: |
+    TILT CHECK PWA(오프라인 우선)가 사내 서버와 데이터를 주고받기 위한 규격입니다.
+    - 측정(measurement)은 수정 불가(append-only)입니다. 같은 id 재전송은 멱등 처리해야 합니다.
+    - 마스터(hull/block/piece/device/calibration)는 updatedAt 최신값 우선(Last-Write-Wins)입니다.
+    - 인증 방식(토큰 발급)은 미정입니다. 앱은 설정에 입력된 토큰을 Bearer로 보냅니다.
+servers:
+  - url: https://{host}
+    variables:
+      host: { default: tiltcheck.example.com }
+security:
+  - bearer: []
+paths:
+  /api/v1/sync/push:
+    post:
+      summary: 기기의 outbox 항목 업로드 (최대 100건/요청)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceId, items]
+              properties:
+                deviceId: { type: string, format: uuid }
+                items:
+                  type: array
+                  maxItems: 100
+                  items: { $ref: '#/components/schemas/SyncItem' }
+      responses:
+        '200':
+          description: 처리 결과. accepted에 없는 id는 앱이 재시도합니다.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted, rejected]
+                properties:
+                  accepted: { type: array, items: { type: string } }
+                  rejected:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        reason: { type: string }
+        '401': { description: 인증 실패 }
+  /api/v1/sync/pull:
+    get:
+      summary: 서버 변경분 내려받기 (다른 기기·사무실에서 등록한 PIECE 등)
+      parameters:
+        - in: query
+          name: since
+          schema: { type: string }
+          description: 직전 응답의 nextCursor (처음엔 빈 문자열)
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/SyncItem' } }
+                  nextCursor: { type: string }
+  /api/v1/blobs/{id}:
+    put:
+      summary: 측정 첨부 사진 업로드 (attachment 메타데이터 push가 accepted된 뒤 호출)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          image/*: { schema: { type: string, format: binary } }
+      responses:
+        '200': { description: 저장됨 }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  schemas:
+    SyncItem:
+      type: object
+      required: [entity, id, op, payload, updatedAt]
+      properties:
+        entity: { type: string, enum: [hull, block, piece, measurement, calibration, device, attachment] }
+        id: { type: string, format: uuid }
+        op: { type: string, enum: [upsert] }
+        updatedAt: { type: integer, description: epoch ms }
+        payload:
+          description: 엔티티 원본 (src/db/types.ts 정의와 동일)
+          oneOf:
+            - $ref: '#/components/schemas/Hull'
+            - $ref: '#/components/schemas/Block'
+            - $ref: '#/components/schemas/Piece'
+            - $ref: '#/components/schemas/Measurement'
+            - type: object
+    Hull:
+      type: object
+      properties: { id: { type: string }, hullNo: { type: string }, createdAt: { type: integer }, updatedAt: { type: integer } }
+    Block:
+      type: object
+      properties: { id: { type: string }, hullId: { type: string }, blockNo: { type: string }, createdAt: { type: integer }, updatedAt: { type: integer } }
+    Piece:
+      type: object
+      properties:
+        id: { type: string }
+        blockId: { type: string }
+        pieceNo: { type: string }
+        role: { type: string, enum: [REFERENCE, TARGET] }
+        refPieceId: { type: string }
+        alignCode: { type: string, enum: [TOP, RIGHT, BOTTOM, LEFT] }
+        normalMemberLengthMm: { type: number }
+        toleranceAngleDeg: { type: number }
+        toleranceTipMm: { type: number }
+        axesConfirmed: { type: boolean }
+        root:
+          type: object
+          properties:
+            edge: { type: string, enum: [Y+, Y-, X+, X-, CUSTOM] }
+            customHAngleDeg: { type: number }
+            lengthMm: { type: number }
+            heightMm: { type: number }
+            gammaDeg: { type: number }
+            radiusMm: { type: number }
+            sagittaMm: { type: number }
+            tolMarkMm: { type: number }
+            tolGapMm: { type: number }
+            labelPlus: { type: string }
+            labelMinus: { type: string }
+    Measurement:
+      type: object
+      description: 불변. 판정 결과(result)와 판정에 쓴 허용치를 함께 보관합니다.
+      properties:
+        id: { type: string }
+        pieceId: { type: string }
+        kind: { type: string, enum: [REF, REF_RECHECK, TGT_INITIAL, TGT_RECHECK, TGT_FINAL] }
+        refMeasurementId: { type: string }
+        uPiece: { type: array, items: { type: number }, minItems: 3, maxItems: 3 }
+        alphaDeg: { type: number }
+        result: { type: object }
+        qualityFlags: { type: array, items: { type: string } }
+        inspector: { type: string }
+        createdAt: { type: integer }
