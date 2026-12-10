@@ -122,37 +122,43 @@ export function decompose(uRef: V3, uTgt: V3, r: V3, h: V3, sigmaThr = 0.26, max
 
 // ───────────────────────── 판정 ─────────────────────────
 
-export type ResultCode = 'PASS' | 'MANUAL' | 'REMARK' | 'TRIM' | 'UNOBS';
+export type ResultCode = 'PASS' | 'ADJUST' | 'MANUAL' | 'REMARK' | 'TRIM' | 'UNOBS';
 
+/**
+ * 루트선 정보. 치수(lengthMm 등)는 선택:
+ *  - 치수 없음(기본): 각도·방향만 안내, 판정은 θ만 (ADJUST)
+ *  - 치수 있음: mm 환산과 MANUAL/REMARK/TRIM 분류
+ */
 export interface RootInfo {
   edge: RootEdge;
   customHAngleDeg?: number;
-  lengthMm: number; // L_root
-  heightMm: number; // H
-  gammaDeg: number; // 루트-외판 취부각
-  radiusMm?: number; // R⊥
-  sagittaMm?: number; // e
-  tolMarkMm: number;
-  tolGapMm: number;
   labelPlus: string; // +r 끝 이름
   labelMinus: string; // −r 끝 이름
+  lengthMm?: number; // L_root
+  heightMm?: number; // H
+  gammaDeg?: number; // 루트-외판 취부각 (기본 90)
+  radiusMm?: number; // R⊥
+  sagittaMm?: number; // e
+  tolMarkMm?: number;
+  tolGapMm?: number;
 }
 
 export interface EvalInput {
   uRef: V3; // PIECE 좌표, 보정 후
   uTgt: V3;
-  normalLengthMm: number; // L
   tolAngleDeg: number;
-  tolTipMm: number;
   root: RootInfo;
   sigmaThr: number;
+  normalLengthMm?: number; // L (있으면 끝단 변위 판정)
+  tolTipMm?: number;
   largeAngleDeg?: number; // 기본 3°
 }
 
 export interface GuideStep {
   kind: 'HINGE' | 'TWIST';
   angleDeg: number; // 부호 있는 수정 회전
-  mainMm: number;
+  mainDeg: number; // |수정각|
+  mainMm?: number; // 치수가 있을 때만
   title: string;
   text: string;
   details: string[];
@@ -162,20 +168,20 @@ export interface EvalResult {
   thetaDeg: number;
   dXdeg: number;
   dYdeg: number;
-  tipMm: number;
+  tipMm?: number;
   alphaRefDeg: number;
   alphaTgtDeg: number;
   sens1degDeg: number;
-  rootBoundDeg: number;
+  rootBoundDeg?: number;
   cRootDeg: number;
   cTwistDeg: number;
   sigmaMin: number;
   unobservable?: Decomposition['unobservable'];
-  plateTopMm: number;
-  hingeTipMm: number;
-  twistShiftMm: number;
-  markShiftMm: number;
-  gapMm: number;
+  plateTopMm?: number;
+  hingeTipMm?: number;
+  twistShiftMm?: number;
+  markShiftMm?: number;
+  gapMm?: number;
   sagShiftMm?: number;
   equivPosMm?: number;
   codes: ResultCode[];
@@ -186,6 +192,7 @@ export interface EvalResult {
 }
 
 const fmt = (x: number, d = 1) => (Math.abs(x) < 0.5 * Math.pow(10, -d) ? 0 : x).toFixed(d);
+const has = (x: number | undefined): x is number => typeof x === 'number' && isFinite(x) && x > 0;
 
 export function evaluate(inp: EvalInput): EvalResult {
   const uRef = normalize(inp.uRef);
@@ -195,7 +202,8 @@ export function evaluate(inp: EvalInput): EvalResult {
   const thetaDeg = angleBetweenDeg(uRef, uTgt);
   const dXdeg = B.aX - A.aX;
   const dYdeg = B.aY - A.aY;
-  const tipMm = inp.normalLengthMm * Math.tan(thetaDeg * DEG);
+  const L = inp.normalLengthMm;
+  const tipMm = has(L) ? L * Math.tan(thetaDeg * DEG) : undefined;
   const large = Math.max(Math.abs(dXdeg), Math.abs(dYdeg)) > (inp.largeAngleDeg ?? 3);
 
   const R = inp.root;
@@ -203,66 +211,64 @@ export function evaluate(inp: EvalInput): EvalResult {
   const dec = decompose(uRef, uTgt, r, h, inp.sigmaThr);
   const cr = dec.cRootDeg * DEG;
   const chh = dec.cTwistDeg * DEG;
-  const plateTopMm = R.heightMm * Math.tan(Math.abs(cr));
-  const hingeTipMm = inp.normalLengthMm * Math.tan(Math.abs(cr));
-  const twistShiftMm = R.lengthMm * Math.tan(Math.abs(chh));
-  const g = R.gammaDeg * DEG;
-  const markShiftMm = twistShiftMm * Math.sin(g);
-  const gapMm = twistShiftMm * Math.abs(Math.cos(g));
-  const sagShiftMm = R.sagittaMm ? R.sagittaMm * Math.tan(Math.abs(cr)) : undefined;
-  const equivPosMm = R.radiusMm ? R.radiusMm * Math.abs(cr) : undefined;
+  const dims = has(R.lengthMm) && has(R.heightMm);
+  const plateTopMm = dims ? R.heightMm! * Math.tan(Math.abs(cr)) : undefined;
+  const hingeTipMm = has(L) ? L * Math.tan(Math.abs(cr)) : undefined;
+  const twistShiftMm = dims ? R.lengthMm! * Math.tan(Math.abs(chh)) : undefined;
+  const g = (R.gammaDeg ?? 90) * DEG;
+  const markShiftMm = twistShiftMm !== undefined ? twistShiftMm * Math.sin(g) : undefined;
+  const gapMm = twistShiftMm !== undefined ? twistShiftMm * Math.abs(Math.cos(g)) : undefined;
+  const sagShiftMm = has(R.sagittaMm) ? R.sagittaMm * Math.tan(Math.abs(cr)) : undefined;
+  const equivPosMm = has(R.radiusMm) ? R.radiusMm * Math.abs(cr) : undefined;
 
-  const pass = thetaDeg <= inp.tolAngleDeg && tipMm <= inp.tolTipMm;
+  const pass = thetaDeg <= inp.tolAngleDeg && (tipMm === undefined || inp.tolTipMm === undefined || tipMm <= inp.tolTipMm);
   const codes: ResultCode[] = [];
   if (pass) codes.push('PASS');
-  else {
-    const remark = markShiftMm > R.tolMarkMm;
-    const trim = gapMm > R.tolGapMm;
+  else if (dims && markShiftMm !== undefined && gapMm !== undefined) {
+    const remark = markShiftMm > (R.tolMarkMm ?? Infinity);
+    const trim = gapMm > (R.tolGapMm ?? Infinity);
     if (remark) codes.push('REMARK');
     if (trim) codes.push('TRIM');
     if (!remark && !trim) codes.push('MANUAL');
-  }
+  } else codes.push('ADJUST');
   if (dec.unobservable) codes.push('UNOBS');
 
   const sens1degDeg = alignSensitivityDeg(B.alpha, 1);
-  const rootBoundDeg = Math.sin(B.alpha * DEG) * (R.tolGapMm / R.lengthMm) * RAD;
+  const rootBoundDeg = has(R.lengthMm) && has(R.tolGapMm) ? Math.sin(B.alpha * DEG) * (R.tolGapMm / R.lengthMm) * RAD : undefined;
 
   // ── 가이드 문장 ──
   const steps: GuideStep[] = [];
+  // 허용치의 1/4보다 작은 성분은 안내하지 않음 (현장 혼선 방지)
+  const minStep = Math.max(0.01, 0.25 * inp.tolAngleDeg);
   if (!pass) {
-    if (Math.abs(dec.cRootDeg) >= 0.01) {
+    if (Math.abs(dec.cRootDeg) >= minStep) {
       const toProtrude = dec.cRootDeg > 0; // c_r>0 → 판 상단이 +n(돌출 쪽)으로
       const dir = toProtrude ? 'normal 부재가 돌출된 쪽으로' : 'normal 부재 돌출 반대쪽으로';
-      const details = [
-        `회전축: 루트선 · 수정각 ${fmt(Math.abs(dec.cRootDeg), 2)}°`,
-        `normal 부재 끝단 약 ${fmt(hingeTipMm)} mm 이동`,
-      ];
+      const amount = plateTopMm !== undefined ? `${fmt(plateTopMm)} mm` : `${fmt(Math.abs(dec.cRootDeg), 2)}°`;
+      const details = [`회전축: 루트선 · 수정각 ${fmt(Math.abs(dec.cRootDeg), 2)}°`];
+      if (hingeTipMm !== undefined) details.push(`normal 부재 끝단 약 ${fmt(hingeTipMm)} mm 이동`);
       if (sagShiftMm !== undefined) details.push(`루트 곡선 새그에 의한 부수 이탈 ${fmt(sagShiftMm, 2)} mm`);
       if (equivPosMm !== undefined)
         details.push(`이 취부각 오차는 마킹선 직각 방향 위치 오차 약 ${fmt(equivPosMm)} mm로도 설명됩니다 — 마킹선 위치부터 확인`);
       steps.push({
-        kind: 'HINGE',
-        angleDeg: dec.cRootDeg,
-        mainMm: plateTopMm,
+        kind: 'HINGE', angleDeg: dec.cRootDeg, mainDeg: Math.abs(dec.cRootDeg), mainMm: plateTopMm,
         title: '1단계 · 판 기울이기 (루트선 경첩)',
-        text: `루트는 그대로 두고, 판 상단을 ${dir} ${fmt(plateTopMm)} mm 기울이세요`,
+        text: `루트는 그대로 두고, 판 상단을 ${dir} ${amount} 기울이세요`,
         details,
       });
     }
-    if (Math.abs(dec.cTwistDeg) >= 0.01) {
+    if (Math.abs(dec.cTwistDeg) >= minStep) {
       // c_h>0 → +r 끝이 −n(돌출 반대쪽)으로
       const dir = dec.cTwistDeg > 0 ? 'normal 부재 돌출 반대쪽으로' : 'normal 부재가 돌출된 쪽으로';
-      const details = [
-        `회전축: 판 안에서 루트에 직각 · 수정각 ${fmt(Math.abs(dec.cTwistDeg), 2)}°`,
-        `마킹선 이탈 ${fmt(markShiftMm)} mm (허용 ${fmt(R.tolMarkMm)} mm)`,
-      ];
-      if (gapMm >= 0.05) details.push(`예상 루트 갭/간섭 ${fmt(gapMm)} mm (허용 ${fmt(R.tolGapMm)} mm)`);
+      const amount = twistShiftMm !== undefined ? `${fmt(twistShiftMm)} mm 옮기세요` : `${fmt(Math.abs(dec.cTwistDeg), 2)}° 돌리세요`;
+      const details = [`회전축: 판 안에서 루트에 직각 · 수정각 ${fmt(Math.abs(dec.cTwistDeg), 2)}°`];
+      if (markShiftMm !== undefined) details.push(`마킹선 이탈 ${fmt(markShiftMm)} mm${R.tolMarkMm !== undefined ? ` (허용 ${fmt(R.tolMarkMm)} mm)` : ''}`);
+      else details.push('루트 끝을 옮기면 루트선이 마킹선에서 벗어납니다. 많이 옮겨야 하면 마킹·PIECE 형상을 먼저 확인하세요.');
+      if (gapMm !== undefined && gapMm >= 0.05) details.push(`예상 루트 갭/간섭 ${fmt(gapMm)} mm${R.tolGapMm !== undefined ? ` (허용 ${fmt(R.tolGapMm)} mm)` : ''}`);
       steps.push({
-        kind: 'TWIST',
-        angleDeg: dec.cTwistDeg,
-        mainMm: twistShiftMm,
+        kind: 'TWIST', angleDeg: dec.cTwistDeg, mainDeg: Math.abs(dec.cTwistDeg), mainMm: twistShiftMm,
         title: `${steps.length + 1}단계 · 루트 끝 옮기기 (비틀기)`,
-        text: `${R.labelMinus} 루트 끝은 고정하고, ${R.labelPlus} 루트 끝을 ${dir} ${fmt(twistShiftMm)} mm 옮기세요`,
+        text: `${R.labelMinus} 루트 끝은 고정하고, ${R.labelPlus} 루트 끝을 ${dir} ${amount}`,
         details,
       });
     }
@@ -276,7 +282,7 @@ export function evaluate(inp: EvalInput): EvalResult {
   }
   if (codes.includes('REMARK'))
     notes.push('평행을 맞추려면 루트가 마킹선을 벗어나야 합니다. 마킹·PIECE 형상·기준 측정 오류를 의심하세요. 임의 수정 금지, 담당자 확인.');
-  if (codes.includes('TRIM')) notes.push(`예상 루트 갭/간섭 ${fmt(gapMm)} mm — 트리밍(루트 재가공)이 필요합니다.`);
+  if (codes.includes('TRIM') && gapMm !== undefined) notes.push(`예상 루트 갭/간섭 ${fmt(gapMm)} mm — 트리밍(루트 재가공)이 필요합니다.`);
 
   return {
     thetaDeg, dXdeg, dYdeg, tipMm,
@@ -287,6 +293,19 @@ export function evaluate(inp: EvalInput): EvalResult {
     plateTopMm, hingeTipMm, twistShiftMm, markShiftMm, gapMm, sagShiftMm, equivPosMm,
     codes, pass, large, steps, notes,
   };
+}
+
+/**
+ * 표준 정렬·루트변에서 루트 양 끝 이름을 자동으로 만든다.
+ * 휴대폰 화면을 보는 방향 기준: +r 끝이 휴대폰 오른쪽이면 '오른쪽' 등.
+ */
+export function autoRootLabels(align: 'TOP' | 'RIGHT' | 'BOTTOM' | 'LEFT', edge: RootEdge, customHAngleDeg?: number): { labelPlus: string; labelMinus: string } {
+  const { r } = rootFrame(edge, customHAngleDeg);
+  // PIECE → 디바이스 좌표 (frames.pieceToDevice 와 동일, 순환 import 회피)
+  const [X, Y] = r;
+  const d: [number, number] = align === 'TOP' ? [X, Y] : align === 'RIGHT' ? [Y, -X] : align === 'BOTTOM' ? [-X, -Y] : [-Y, X];
+  const name = (v: [number, number]) => (Math.abs(v[0]) >= Math.abs(v[1]) ? (v[0] > 0 ? '오른쪽' : '왼쪽') : v[1] > 0 ? '휴대폰 윗변 쪽' : '휴대폰 아랫변 쪽');
+  return { labelPlus: name(d), labelMinus: name([-d[0], -d[1]]) };
 }
 
 /** normal 부재 밑동/끝단 거리 실측 교차검증 [deg] */

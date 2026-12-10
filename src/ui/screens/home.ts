@@ -7,6 +7,7 @@ import { sensors } from '../../sensor/hub';
 import { CODE_LABEL, KIND_LABEL } from '../../db/types';
 import { go, onLeave } from '../router';
 import { V3, norm } from '../../math/vec';
+import { workBlock, blockCard } from './piece';
 
 export async function homeScreen(): Promise<HTMLElement> {
   if (!app.device) {
@@ -38,12 +39,14 @@ export async function homeScreen(): Promise<HTMLElement> {
     if (r.error) toast(r.error, 'err', 4000); else toast(`동기화 완료 · 보냄 ${r.pushed} · 받음 ${r.pulled}`, 'ok');
     go('#/');
   } }, '지금 동기화');
+  const wb = await workBlock();
   return screen('TILT CHECK', null,
     statusChips(),
+    wb ? blockCard(`${wb.hull.hullNo} / ${wb.block.blockNo}`, '#/') : h('a', { class: 'block-card empty', href: '#/block' }, h('b', null, '작업 블록 정하기'), h('span', { class: 'btn small' }, '설정')),
     remind ? h('div', { class: 'warnbox' }, h('b', null, '백업 권고'), h('p', null, `마지막 동기화/내보내기 후 ${s.backupRemindDays}일이 지났습니다. iPhone은 사용하지 않는 사이트의 저장소를 비울 수 있습니다.`), h('a', { class: 'btn small', href: '#/settings' }, '내보내기·백업으로')) : null,
     h('div', { class: 'grid2' },
-      h('a', { class: 'tile ref', href: '#/find?role=REFERENCE' }, h('span', { class: 'tile-ico' }, '◎'), '기준 PIECE 측정'),
-      h('a', { class: 'tile tgt', href: '#/find?role=TARGET' }, h('span', { class: 'tile-ico' }, '⟂'), '대상 PIECE 측정'),
+      h('a', { class: 'tile ref', href: '#/ref' }, h('span', { class: 'tile-ico' }, '◎'), '기준 측정'),
+      h('a', { class: 'tile tgt', href: '#/target' }, h('span', { class: 'tile-ico' }, '⟂'), '대상 측정'),
       h('a', { class: 'tile', href: '#/records' }, h('span', { class: 'tile-ico' }, '☰'), '기록 조회'),
       h('a', { class: 'tile', href: '#/calibrate' }, h('span', { class: 'tile-ico' }, '⟲'), '보정')),
     h('div', { class: 'card' },

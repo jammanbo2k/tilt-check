@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { V3, DEG, rotate, rotateByVector, normalize, matVec, rotMat, angleBetweenDeg, add, scale } from '../src/math/vec';
 import { computeOffset, applyCalibration, offsetMatrix } from '../src/math/calibration';
 import { deviceToPiece, pieceToDevice, ALIGN_CODES } from '../src/math/frames';
-import { pieceAngles, rootFrame, decompose, evaluate, alignSensitivityDeg, RootInfo, crossCheckDeg, averagePoints } from '../src/math/compare';
+import { pieceAngles, rootFrame, decompose, evaluate, alignSensitivityDeg, RootInfo, crossCheckDeg, averagePoints, autoRootLabels } from '../src/math/compare';
 
 const close = (a: number, b: number, tol: number, msg = '') =>
   assert.ok(Math.abs(a - b) <= tol, `${msg} expected ${b}, got ${a} (tol ${tol})`);
@@ -227,3 +227,28 @@ function mul(a: number[], b: number[]): any {
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
   return r;
 }
+
+test('각도 전용 모드: 치수 없이 θ 판정, ADJUST 코드, 문장은 각도로', () => {
+  const root = { edge: 'Y-' as const, labelPlus: '오른쪽', labelMinus: '왼쪽' };
+  const base = rotMat([1, 0, 0], 15 * DEG);
+  const { uRef, uTgt } = tgtWith(0.6, -0.4, { ...baseRoot, ...root } as any, base);
+  const e = evaluate({ uRef, uTgt, tolAngleDeg: 0.3, sigmaThr: 0.26, root });
+  assert.deepEqual(e.codes, ['ADJUST']);
+  assert.equal(e.tipMm, undefined);
+  assert.equal(e.plateTopMm, undefined);
+  const hs = e.steps.find((s) => s.kind === 'HINGE')!;
+  const ts = e.steps.find((s) => s.kind === 'TWIST')!;
+  assert.ok(/돌출 반대쪽으로 0\.6\d°/.test(hs.text), hs.text);
+  assert.ok(ts.text.startsWith('왼쪽 루트 끝은 고정하고, 오른쪽 루트 끝을 normal 부재 돌출 반대쪽으로 0.4'), ts.text);
+  assert.ok(ts.text.endsWith('° 돌리세요'), ts.text);
+  close(hs.mainDeg, 0.6, 0.01);
+  const ok = evaluate({ uRef, uTgt: uRef, tolAngleDeg: 0.3, sigmaThr: 0.26, root });
+  assert.deepEqual(ok.codes, ['PASS']);
+});
+
+test('루트 끝 이름 자동: 표준(윗변 밀착, 루트=휴대폰 쪽 변)이면 +r 끝 = 오른쪽', () => {
+  assert.deepEqual(autoRootLabels('TOP', 'Y-'), { labelPlus: '오른쪽', labelMinus: '왼쪽' });
+  assert.deepEqual(autoRootLabels('BOTTOM', 'Y-'), { labelPlus: '왼쪽', labelMinus: '오른쪽' });
+  const l = autoRootLabels('TOP', 'X+'); // r = +Y → 휴대폰 윗변 쪽
+  assert.equal(l.labelPlus, '휴대폰 윗변 쪽');
+});

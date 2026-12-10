@@ -9,7 +9,7 @@ export const EXPORT_HEADERS = [
   '호선', '블록', 'PIECE', '역할', '기준 PIECE', '측정 종류', '측정 일시', '판정', '분류',
   'θ(°)', 'ΔX(°)', 'ΔY(°)', '끝단 변위(mm)', '경첩 수정(°)', '비틀기 수정(°)', '판 상단 이동(mm)',
   '루트 끝 이동(mm)', '마킹 이탈(mm)', '예상 갭(mm)', '면 기울기 α(°)', '자세 드리프트(°)', '다점 편차(°)',
-  '허용 각도(°)', '허용 끝단(mm)', '품질 플래그', '기기', '장착 프로파일', '보정 일시', '측정자', '가이드', '측정 ID', '동기화',
+  '허용 각도(°)', '허용 끝단(mm)', '품질 플래그', '기기', '장착 프로파일', '보정 일시', '측정자', '가이드', '최신 측정', '측정 ID', '동기화',
 ];
 
 export async function buildRows(scope: ExportScope = {}): Promise<(string | number | null)[][]> {
@@ -25,6 +25,8 @@ export async function buildRows(scope: ExportScope = {}): Promise<(string | numb
   const rows: (string | number | null)[][] = [];
   const r2 = (x: number | undefined, d = 3) => (x === undefined || !isFinite(x) ? null : Math.round(x * 10 ** d) / 10 ** d);
   const sorted = meas.slice().sort((a, b) => a.createdAt - b.createdAt);
+  const latest = new Map<string, string>();
+  for (const m of sorted) latest.set(m.pieceId, m.id);
   for (const m of sorted) {
     const p = P.get(m.pieceId); if (!p) continue;
     const b = B.get(p.blockId); if (!b) continue;
@@ -47,7 +49,7 @@ export async function buildRows(scope: ExportScope = {}): Promise<(string | numb
       r2(res?.tolAngleDeg), r2(res?.tolTipMm, 1),
       m.qualityFlags.map((f) => QUALITY_FLAG_LABEL[f] ?? f).join(', '),
       D.get(m.deviceId)?.label ?? m.deviceId.slice(0, 8), m.mountProfile, cal ? fmtDate(cal.createdAt) : '',
-      m.inspector, res ? res.steps.map((s) => s.text).join(' / ') : '', m.id, m.syncState,
+      m.inspector, res ? res.steps.map((s) => s.text).join(' / ') : '', latest.get(m.pieceId) === m.id ? 'Y' : '', m.id, m.syncState,
     ]);
   }
   return rows;

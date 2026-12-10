@@ -14,14 +14,15 @@ import { evaluate, rootFrame } from '../../math/compare';
 import { angleBetweenDeg, V3 } from '../../math/vec';
 import { sensors } from '../../sensor/hub';
 import { rootPicto } from '../pictos';
+import { ALIGN_CODES, ALIGN_LABEL, AlignCode } from '../../math/frames';
+import { RootEdge, autoRootLabels } from '../../math/compare';
 
 type NumKey = { [K in keyof Settings]: Settings[K] extends number ? K : never }[keyof Settings];
 
 export async function settingsScreen(): Promise<HTMLElement> {
   const s = app.settings;
   const nums: [NumKey, string, string?][] = [
-    ['tolAngleDeg', '기본 허용 각도 (°)'], ['tolTipMm', '기본 허용 끝단 변위 (mm)'],
-    ['tolMarkMm', '기본 허용 마킹 이탈 (mm)'], ['tolGapMm', '기본 허용 루트 갭 (mm)'],
+    ['tolAngleDeg', '허용 각도 θ (°)'],
     ['refValidityMin', '기준 측정 유효시간 (분)'], ['calValidityHours', '보정 유효기간 (시간)'],
     ['driftThrDeg', '자세 드리프트 경고 (°)'], ['alphaWarnDeg', '급경사 경고 기울기 (°)'],
     ['sigmaThr', '관측성 임계값 σ', 'sin15° = 0.26'],
@@ -30,6 +31,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
     ['multiPointCount', '기본 측정점 수'], ['multiPointSpreadDeg', '면 변형 의심 점간 편차 (°)'],
     ['calResidualThrDeg', '보정 잔차 경고 (°)'], ['backupRemindDays', '백업 권고 주기 (일)'],
   ];
+  const BASIC: NumKey[] = ['tolAngleDeg', 'refValidityMin', 'calValidityHours', 'multiPointCount'];
   const numEls = nums.map(([k, label, hint]) => {
     const i = numInput(s[k] as number);
     i.dataset.key = k;
@@ -46,8 +48,23 @@ export async function settingsScreen(): Promise<HTMLElement> {
   const url = h('input', { value: s.syncUrl, placeholder: 'https://서버주소  (개발용: mock:)' }) as HTMLInputElement;
   const token = h('input', { value: s.syncToken, type: 'password' }) as HTMLInputElement;
 
+  // 회사 표준 정렬·루트변
+  let stdAlign: AlignCode = s.standardAlign;
+  let stdEdge: RootEdge = s.standardRootEdge;
+  const stdPrev = svg('');
+  const stdText = h('p', { class: 'hint' });
+  const updStd = () => {
+    const lb = autoRootLabels(stdAlign, stdEdge);
+    stdPrev.innerHTML = rootPicto(stdEdge, { align: stdAlign, labelPlus: lb.labelPlus, labelMinus: lb.labelMinus, size: 220 });
+    stdText.textContent = `${ALIGN_LABEL[stdAlign]}을 normal 부재에 밀착 · 루트 끝 이름: ${lb.labelMinus} / ${lb.labelPlus} (자동)`;
+  };
+  const alignBtns = ALIGN_CODES.map((c) => h('button', { class: `seg ${c === stdAlign ? 'on' : ''}`, onclick: () => { stdAlign = c; alignBtns.forEach((b, i) => b.classList.toggle('on', ALIGN_CODES[i] === c)); updStd(); } }, ALIGN_LABEL[c].replace('휴대폰 ', '')));
+  const EDGES: [RootEdge, string][] = [['Y-', '휴대폰 쪽 변'], ['Y+', 'normal 부재 쪽 변'], ['X-', '왼쪽 변'], ['X+', '오른쪽 변']];
+  const edgeBtns = EDGES.map(([e, lab]) => h('button', { class: `seg ${e === stdEdge ? 'on' : ''}`, onclick: () => { stdEdge = e; edgeBtns.forEach((b, i) => b.classList.toggle('on', EDGES[i][0] === e)); updStd(); } }, lab));
+  updStd();
+
   const save = async () => {
-    const patch: Partial<Settings> = {};
+    const patch: Partial<Settings> = { standardAlign: stdAlign, standardRootEdge: stdEdge };
     for (const el of numEls) {
       const i = el.querySelector('input')!;
       const v = numVal(i);
@@ -123,8 +140,14 @@ export async function settingsScreen(): Promise<HTMLElement> {
       field('장착 프로파일', prof, '프로파일을 바꾸면 그 프로파일의 보정값을 씁니다.'), field('프로파일 추가', profNew),
       h('label', { class: 'check' }, auto, h('span', null, '안정되면 자동 캡처')),
       h('label', { class: 'check' }, sound, h('span', null, '소리 알림'))),
-    h('div', { class: 'card' }, h('h3', null, '허용치·측정 조건'), h('div', { class: 'grid2f' }, numEls)),
-    h('div', { class: 'card' }, h('h3', null, '번호 형식 (정규식)'), field('호선', rxEls[0]), field('블록', rxEls[1]), field('PIECE', rxEls[2])),
+    h('div', { class: 'card' }, h('h3', null, '회사 표준 정렬'),
+      h('p', { class: 'hint' }, '새로 등록되는 모든 PIECE에 적용됩니다 (이미 측정한 PIECE는 그대로).'),
+      h('div', { class: 'flabel' }, 'normal 부재에 밀착하는 휴대폰 변'), h('div', { class: 'segbar wrap' }, alignBtns),
+      h('div', { class: 'flabel' }, '루트변 (외판 접촉 변)'), h('div', { class: 'segbar wrap' }, edgeBtns),
+      stdPrev, stdText),
+    h('div', { class: 'card' }, h('h3', null, '허용치'), h('div', { class: 'grid2f' }, numEls.filter((_, i) => BASIC.includes(nums[i][0])))),
+    h('details', { class: 'card more' }, h('summary', null, '고급 측정 조건 (보통 바꿀 필요 없음)'), h('div', { class: 'grid2f' }, numEls.filter((_, i) => !BASIC.includes(nums[i][0])))),
+    h('details', { class: 'card more' }, h('summary', null, '번호 형식 검사 (정규식)'), field('호선', rxEls[0]), field('블록', rxEls[1]), field('PIECE', rxEls[2])),
     h('div', { class: 'card' }, h('h3', null, '동기화'),
       field('서버 주소', url, '규격: docs/sync-api.yaml'), field('토큰', token),
       h('p', { class: 'muted' }, `대기 ${pend}건 · 마지막 동기화 ${s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleString() : '없음'}`), syncBtn),
@@ -203,14 +226,15 @@ export function diagScreen(): HTMLElement {
       cw = captureWidget({ align: 'TOP', buttonLabel: '심 삽입 후 캡처', onCapture: (pt) => {
         const u = deviceToPiece(pt.uCorr, 'TOP');
         const H = numVal(width) ?? 200, t = numVal(shim) ?? 1;
-        const e = evaluate({ uRef: refU!, uTgt: u, normalLengthMm: 100, tolAngleDeg: 0.0001, tolTipMm: 0.0001, sigmaThr: 0.26, root: { ...root, heightMm: H } });
+        const e = evaluate({ uRef: refU!, uTgt: u, tolAngleDeg: 0.0001, sigmaThr: 0.26, root: { edge: root.edge, labelPlus: root.labelPlus, labelMinus: root.labelMinus } });
         const hs = e.steps.find((x) => x.kind === 'HINGE');
+        const expDeg = Math.atan2(t, H) * 180 / Math.PI;
         const dirOk = e.cRootDeg < 0;
-        const magOk = Math.abs(e.plateTopMm - t) <= Math.max(0.3, t * 0.35);
+        const magOk = Math.abs(Math.abs(e.cRootDeg) - expDeg) <= Math.max(0.05, expDeg * 0.3);
         body.replaceChildren(h('div', { class: 'card' },
           h('h3', null, '결과'),
           h('p', null, '앱 안내: ', h('b', null, hs?.text ?? '(수정 없음)')),
-          h('p', null, `기대: 「판 상단을 normal 부재 돌출 반대쪽으로 약 ${t.toFixed(1)} mm」`),
+          h('p', null, `기대: 「판 상단을 normal 부재 돌출 반대쪽으로 약 ${expDeg.toFixed(2)}°」 (심 ${t} mm / 폭 ${H} mm)`),
           h('div', { class: `verdict ${dirOk && magOk ? 'pass' : 'fail'}` }, h('div', { class: 'v-ico' }, dirOk && magOk ? '✔' : '✖'),
             h('div', { class: 'v-title' }, dirOk ? (magOk ? '방향·크기 일치' : '방향 일치, 크기 차이 — 평판 폭·심 두께 확인') : '방향 불일치 — 축 부호 설정 확인 필요')),
           h('button', { class: 'btn', onclick: menu }, '진단 메뉴로')));

@@ -9,12 +9,12 @@ export interface GuideParams {
   cRootDeg: number;
   cTwistDeg: number;
   root: RootInfo;
-  normalLengthMm: number;
+  normalLengthMm?: number;
   alignCode: AlignCode;
-  plateTopMm: number;
-  twistShiftMm: number;
-  tipMm: number;
-  gapMm: number;
+  plateTopMm?: number;
+  twistShiftMm?: number;
+  tipMm?: number;
+  gapMm?: number;
   codes: ResultCode[];
   uPiece?: V3; // 대상 판독 상방 (중력 방향 표시용)
 }
@@ -27,6 +27,7 @@ const COL = {
 };
 const n: V3 = [0, 0, 1];
 const f1 = (x: number) => (Math.abs(x) < 0.05 ? '0.0' : x.toFixed(1));
+const amt = (mm: number | undefined, deg: number) => (mm !== undefined ? `${f1(mm)} mm` : `${Math.abs(deg).toFixed(2)}°`);
 
 export function exaggeration(p: GuideParams): number {
   const m = Math.max(Math.abs(p.cRootDeg), Math.abs(p.cTwistDeg));
@@ -42,8 +43,9 @@ interface Geo {
 
 function geometry(p: GuideParams): Geo {
   const { r, h: hh } = rootFrame(p.root.edge, p.root.customHAngleDeg);
-  const Lr = Math.max(50, p.root.lengthMm);
-  const H = Math.max(50, p.root.heightMm);
+  // 치수가 없으면 표현용 대표 형상 사용
+  const Lr = Math.max(50, p.root.lengthMm ?? 400);
+  const H = Math.max(50, p.root.heightMm ?? 300);
   const O: V3 = [0, 0, 0];
   const C = scale(hh, H / 2);
   const corners = [-1, 1].flatMap((i) => [0, 1].map((j) => add(scale(r, (i * Lr) / 2), scale(hh, j * H))));
@@ -53,15 +55,16 @@ function geometry(p: GuideParams): Geo {
   const footY = cy + extY * 0.18;
   const foot: V3 = [cx, footY, 0];
   const footHalf: V3 = [Math.max(10, extX * 0.07), 0, 0];
-  const Lvis = Math.min(p.normalLengthMm, 1.0 * Math.max(Lr, H));
+  const Lvis = Math.min(p.normalLengthMm ?? H, 1.0 * Math.max(Lr, H));
   // 휴대폰: 정렬 변을 normal 부재(+Y)에 밀착
   const dUp = deviceToPiece([0, 1, 0], p.alignCode);
   const dRight = deviceToPiece([1, 0, 0], p.alignCode);
   const ps = Math.min(1, (0.75 * Math.min(extX, extY)) / 160);
   const halfAlongY = (Math.abs(dUp[1]) > 0.5 ? 75 : 35) * ps;
   const phoneC: V3 = [cx, footY - 6 - halfAlongY, 1];
-  const ts = add(scale(hh, Math.cos(p.root.gammaDeg * DEG)), scale(n, Math.sin(p.root.gammaDeg * DEG)));
-  const Ns = sub(scale(hh, Math.sin(p.root.gammaDeg * DEG)), scale(n, Math.cos(p.root.gammaDeg * DEG)));
+  const gm = (p.root.gammaDeg ?? 90) * DEG;
+  const ts = add(scale(hh, Math.cos(gm)), scale(n, Math.sin(gm)));
+  const Ns = sub(scale(hh, Math.sin(gm)), scale(n, Math.cos(gm)));
   return {
     O, r, hh, Lr, H, Lvis, t: Math.max(8, Math.min(Lr, H) * 0.03), foot, footHalf,
     phoneC, phoneU: scale(dRight, 35 * ps), phoneV: scale(dUp, 75 * ps),
@@ -163,16 +166,16 @@ export function buildScene(p: GuideParams, stage: Stage, tAnim: number, k: numbe
     s.label({ p: scale(g.r, -g.Lr * 0.95), text: '회전축 = 루트선', color: COL.axis, size: 12, anchor: 'right', offset: [-4, -6] });
     const tgtTop = target(g.top);
     s.arrow(orig(g.top), tgtTop, COL.arrow, { width: 5 });
-    s.label({ p: tgtTop, text: `판 상단 ${f1(p.plateTopMm)} mm ${p.cRootDeg > 0 ? '→ 돌출 쪽' : '→ 돌출 반대쪽'}`, color: COL.arrow, size: 15, offset: [10, -8] });
+    s.label({ p: tgtTop, text: `판 상단 ${amt(p.plateTopMm, p.cRootDeg)} ${p.cRootDeg > 0 ? '→ 돌출 쪽' : '→ 돌출 반대쪽'}`, color: COL.arrow, size: 15, offset: [10, -8] });
   }
   if (stage !== 'HINGE' && Math.abs(p.cTwistDeg) >= 0.01) {
     const from = poseFn(g, cr, 0)(g.Eplus), to = target(g.Eplus);
     s.arrow(from, to, COL.arrow, { width: 5 });
-    s.label({ p: to, text: `${p.root.labelPlus || '+ 끝'} 끝 ${f1(p.twistShiftMm)} mm ${p.cTwistDeg > 0 ? '→ 돌출 반대쪽' : '→ 돌출 쪽'}`, color: COL.arrow, size: 15, offset: [10, 22] });
+    s.label({ p: to, text: `${p.root.labelPlus || '+ 끝'} 끝 ${amt(p.twistShiftMm, p.cTwistDeg)} ${p.cTwistDeg > 0 ? '→ 돌출 반대쪽' : '→ 돌출 쪽'}`, color: COL.arrow, size: 15, offset: [10, 22] });
     const pin = target(g.Eminus);
     s.poly(circlePts(pin, g.r, n, Math.max(g.Lr, g.H) * 0.025), '#111827', { shade: false });
     s.label({ p: pin, text: `${p.root.labelMinus || '− 끝'} 끝 고정`, color: '#111827', size: 13, anchor: 'right', offset: [-10, -10] });
-    if (p.codes.includes('TRIM')) {
+    if (p.codes.includes('TRIM') && p.gapMm !== undefined) {
       s.line(from, to, '#b91c1c', { width: 9, alpha: 0.5 });
       s.label({ p: add(from, scale(sub(to, from), 0.5)), text: `예상 갭 ${f1(p.gapMm)} mm`, color: '#b91c1c', size: 13, offset: [8, -14] });
     }
@@ -180,9 +183,9 @@ export function buildScene(p: GuideParams, stage: Stage, tAnim: number, k: numbe
   // normal 부재 끝단
   const tip0 = add(g.foot, scale(n, g.Lvis));
   const tipT = target(tip0);
-  if (p.tipMm >= 0.05) {
+  if (p.tipMm !== undefined && p.tipMm >= 0.05) {
     s.arrow(orig(tip0), tipT, '#9333ea', { width: 3, head: 10 });
-    s.label({ p: tipT, text: `normal 부재 끝단 ${f1(p.tipMm)} mm${g.Lvis < p.normalLengthMm ? ' (길이 축약 표시)' : ''}`, color: '#7e22ce', size: 12, offset: [8, -4] });
+    s.label({ p: tipT, text: `normal 부재 끝단 ${f1(p.tipMm)} mm${g.Lvis < (p.normalLengthMm ?? 0) ? ' (길이 축약 표시)' : ''}`, color: '#7e22ce', size: 12, offset: [8, -4] });
   }
   // 중력(아래) 방향 표시
   if (p.uPiece) {
@@ -228,9 +231,9 @@ export function defaultCamera(p: GuideParams): Camera {
 // ───────────── 2D 대체 뷰 (SVG) ─────────────
 export function fallback2D(p: GuideParams, k: number): string {
   const R = p.root;
-  const Lr = Math.max(50, R.lengthMm), H = Math.max(50, R.heightMm);
+  const Lr = Math.max(50, R.lengthMm ?? 400), H = Math.max(50, R.heightMm ?? 300);
   const cr = p.cRootDeg * DEG * k, ch = p.cTwistDeg * DEG * k;
-  const g = R.gammaDeg * DEG;
+  const g = (R.gammaDeg ?? 90) * DEG;
   const W = 320, Hh = 260;
   // View A: 수평 = n(오른쪽 = 돌출 쪽), 수직 = h(위)  → 관찰자는 −r 끝 쪽에서 +r 방향으로 봄
   const sA = (Hh * 0.62) / H;
@@ -251,7 +254,7 @@ export function fallback2D(p: GuideParams, k: number): string {
     <line x1="${ox}" y1="${oy}" x2="${ox + topNow[0] * sA}" y2="${oy - topNow[1] * sA}" stroke="#6b7280" stroke-width="6" stroke-dasharray="6 5"/>
     <line x1="${ox}" y1="${oy}" x2="${ox + topT[0] * sA}" y2="${oy - topT[1] * sA}" stroke="#1f9d55" stroke-width="8" opacity="0.85"/>
     ${arrowSvg(ox + topNow[0] * sA, oy - topNow[1] * sA, ox + topT[0] * sA, oy - topT[1] * sA)}
-    <text x="${ox + topT[0] * sA + (cr >= 0 ? 10 : -10)}" y="${oy - topT[1] * sA - 6}" font-size="14" font-weight="700" fill="#d62828" text-anchor="${cr >= 0 ? 'start' : 'end'}">판 상단 ${f1(p.plateTopMm)} mm</text>
+    <text x="${ox + topT[0] * sA + (cr >= 0 ? 10 : -10)}" y="${oy - topT[1] * sA - 6}" font-size="14" font-weight="700" fill="#d62828" text-anchor="${cr >= 0 ? 'start' : 'end'}">판 상단 ${amt(p.plateTopMm, p.cRootDeg)}</text>
     <circle cx="${ox}" cy="${oy}" r="5" fill="#2a6fbf"/><text x="${ox + 8}" y="${oy + 18}" font-size="12" fill="#2a6fbf">루트선(회전축)</text>
     <text x="${W - 8}" y="${Hh - 8}" font-size="12" text-anchor="end" fill="#374151">돌출 쪽 →</text>
     <text x="8" y="${Hh - 8}" font-size="11" fill="#6b7280">점선=현재 · 초록=목표 · 각도 ×${k}</text>
@@ -274,7 +277,7 @@ export function fallback2D(p: GuideParams, k: number): string {
     <text x="${pmx}" y="${pmy + 28}" font-size="13" text-anchor="middle" font-weight="700">${esc(R.labelMinus)} 끝</text>
     <text x="${pmx}" y="${pmy + 44}" font-size="12" text-anchor="middle">(고정)</text>
     <text x="${ppx}" y="${ppy + 28}" font-size="13" text-anchor="middle" font-weight="700" fill="#b91c1c">${esc(R.labelPlus)} 끝</text>
-    <text x="${ptx}" y="${pty + (pty <= ppy ? -12 : 50)}" font-size="14" text-anchor="middle" font-weight="700" fill="#d62828">${f1(p.twistShiftMm)} mm</text>
+    <text x="${ptx}" y="${pty + (pty <= ppy ? -12 : 50)}" font-size="14" text-anchor="middle" font-weight="700" fill="#d62828">${amt(p.twistShiftMm, p.cTwistDeg)}</text>
     <text x="${W - 8}" y="34" font-size="12" text-anchor="end" fill="#374151">↑ 돌출 쪽</text>
     <text x="8" y="${Hh - 8}" font-size="11" fill="#6b7280">점선=현재 · 초록=목표 · 각도 ×${k}</text>
   </svg>`;

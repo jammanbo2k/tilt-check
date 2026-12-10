@@ -1,6 +1,6 @@
 import type { V3 } from '../math/vec';
 import type { AlignCode } from '../math/frames';
-import type { RootInfo, ResultCode, GuideStep } from '../math/compare';
+import type { RootInfo, EvalResult, RootEdge } from '../math/compare';
 
 export interface Hull { id: string; hullNo: string; createdAt: number; updatedAt: number }
 export interface Block { id: string; hullId: string; blockNo: string; createdAt: number; updatedAt: number }
@@ -14,7 +14,7 @@ export interface Piece {
   role: PieceRole;
   refPieceId?: string; // TARGET → 기준 PIECE (1:N)
   alignCode: AlignCode;
-  normalMemberLengthMm: number; // L
+  normalMemberLengthMm?: number; // L (선택: 끝단 변위 판정)
   toleranceAngleDeg?: number;
   toleranceTipMm?: number;
   axesConfirmed: boolean; // 기준과 X/Y 방향 일치 확인 (TARGET)
@@ -55,35 +55,8 @@ export interface MeasPoint {
   durationS: number;
 }
 
-export interface StoredResult {
-  thetaDeg: number;
-  dXdeg: number;
-  dYdeg: number;
-  tipMm: number;
-  alphaRefDeg: number;
-  alphaTgtDeg: number;
-  sens1degDeg: number;
-  rootBoundDeg: number;
-  cRootDeg: number;
-  cTwistDeg: number;
-  sigmaMin: number;
-  unobservable?: { dir: [number, number]; kind: 'HINGE' | 'TWIST' | 'MIXED' };
-  plateTopMm: number;
-  hingeTipMm: number;
-  twistShiftMm: number;
-  markShiftMm: number;
-  gapMm: number;
-  sagShiftMm?: number;
-  equivPosMm?: number;
-  codes: ResultCode[];
-  pass: boolean;
-  large: boolean;
-  steps: GuideStep[];
-  notes: string[];
-  // 판정에 사용한 허용치 (사후 감사용)
-  tolAngleDeg: number;
-  tolTipMm: number;
-}
+/** 판정 결과 + 판정에 사용한 허용치 (사후 감사용) */
+export type StoredResult = EvalResult & { tolAngleDeg: number; tolTipMm?: number };
 
 export interface Measurement {
   id: string;
@@ -159,6 +132,8 @@ export interface Settings {
   lastExportAt: number;
   syncCursor: string;
   sound: boolean;
+  standardAlign: AlignCode; // 회사 표준 정렬 (normal 부재에 밀착하는 휴대폰 변)
+  standardRootEdge: RootEdge; // 회사 표준 루트변
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -195,6 +170,8 @@ export const DEFAULT_SETTINGS: Settings = {
   lastExportAt: 0,
   syncCursor: '',
   sound: true,
+  standardAlign: 'TOP',
+  standardRootEdge: 'Y-',
 };
 
 export const QUALITY_FLAG_LABEL: Record<string, string> = {
@@ -218,6 +195,7 @@ export const CODE_LABEL: Record<string, string> = {
   REMARK: '마킹 재확인',
   TRIM: '트리밍 필요',
   UNOBS: '판정 불가 성분',
+  ADJUST: '수정 필요',
 };
 
 export const KIND_LABEL: Record<MeasurementKind, string> = {
