@@ -146,7 +146,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
       field('장착 프로파일', prof, '프로파일을 바꾸면 그 프로파일의 보정값을 씁니다.'), field('프로파일 추가', profNew),
       h('label', { class: 'check' }, auto, h('span', null, '안정되면 자동 캡처')),
       h('label', { class: 'check' }, sound, h('span', null, '소리 알림')),
-      h('label', { class: 'check' }, autoPk, h('span', null, '측정 후 자동 주머니 모드 (기준 측정 직후, 타워 브라켓 결과 3초 뒤)'))),
+      h('label', { class: 'check' }, autoPk, h('span', null, '측정 후 자동 주머니 모드 (기준 측정 직후, 타워 브라켓 합격 3초 뒤)'))),
     h('div', { class: 'card' }, h('h3', null, '회사 표준 정렬'),
       h('p', { class: 'hint' }, '새로 등록되는 모든 PIECE에 적용됩니다 (이미 측정한 PIECE는 그대로).'),
       h('div', { class: 'flabel' }, 'normal 부재에 밀착하는 휴대폰 변'), h('div', { class: 'segbar wrap' }, alignBtns),

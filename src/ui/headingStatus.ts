@@ -5,6 +5,7 @@ import { headingDelta, headingErrorBoundDeg, HeadingSnap } from '../sensor/headi
 import { fmt, h } from './dom';
 import { onLeave } from './router';
 import type { Measurement } from '../db/types';
+import { AnchorSet, resolveHeading } from '../sensor/anchors';
 
 export interface LinkState {
   level: 'ok' | 'warn' | 'lost';
@@ -14,10 +15,18 @@ export interface LinkState {
 }
 
 /** 기준 측정(스냅샷·면 기울기)에 대해 지금 휴대폰 방향이 이어져 있는지 */
-export function linkState(refSnap: HeadingSnap | undefined, alphaRefDeg: number): LinkState {
+export function linkState(refSnap: HeadingSnap | undefined, alphaRefDeg: number, anchors?: AnchorSet): LinkState {
   const tol = app.settings.tolAngleDeg;
   const now = sensors.running ? sensors.heading.snapshot() : undefined;
-  const hd = headingDelta(refSnap, now, app.settings.headingModel);
+  const hd = anchors ? resolveHeading(anchors, now, app.settings.headingModel) : headingDelta(refSnap, now, app.settings.headingModel);
+  if (hd.known && hd.source === 'PIECE') {
+    const e = headingErrorBoundDeg(alphaRefDeg, hd.uncDeg);
+    return {
+      level: e < tol / 2 ? 'warn' : 'lost', errDeg: e,
+      title: '방향: 이 PIECE 이전 측정으로 대신합니다',
+      detail: `휴대폰을 표준 위치에 정확히 놓으세요 · 판정 오차 ±${fmt(e, 2)}° (방향 ±${fmt(hd.uncDeg, 1)}°)`,
+    };
+  }
   if (hd.known) {
     const e = headingErrorBoundDeg(alphaRefDeg, hd.uncDeg);
     const level = e <= tol / 3 ? 'ok' : e < tol / 2 ? 'warn' : 'lost';
@@ -36,11 +45,11 @@ export function linkState(refSnap: HeadingSnap | undefined, alphaRefDeg: number)
 }
 
 /** 기준 이후 방향 연결 상태 (1초마다 갱신). pocket: 연결 중일 때 보여 줄 주머니 모드 버튼 */
-export function linkLine(rm: Measurement, pocket?: () => HTMLElement): HTMLElement {
+export function linkLine(rm: Measurement, pocket?: () => HTMLElement, anchors?: AnchorSet): HTMLElement {
   const el = h('div', { class: 'link-line' });
   let last = '';
   const draw = () => {
-    const ls = linkState(rm.heading, rm.alphaDeg);
+    const ls = linkState(rm.heading, rm.alphaDeg, anchors);
     const key = `${ls.level}|${ls.title}|${ls.detail}`;
     if (key === last) return;
     last = key;

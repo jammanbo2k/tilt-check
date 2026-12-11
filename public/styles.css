@@ -420,3 +420,4 @@ html.pocket-on, html.pocket-on body { overflow: hidden; }
 @media (prefers-color-scheme: dark) {
   .tp-t { fill: #aab6c2; } .tp-end { fill: #7fb0ff; stroke: #1b232c; }
 }
+.row.wrap { flex-wrap: wrap; }

@@ -92,9 +92,12 @@ export interface HeadingModel {
   pathPct: number; // 회전 경로 길이에 비례하는 적분 오차 [%]
   scalePct: number; // 순 방위 변화에 비례하는 배율 오차 [%]
   factor: number; // 전체 배율 (되돌아오기 시험으로 조정)
+  placeDeg: number; // 같은 부재에 표준 위치로 두 번 놓을 때 방위 차이 (§19)
+  bracketYawDeg: number; // 수정(가용접 해체·각도 변경) 중 브라켓이 연직축 둘레로 돌 수 있는 양 (§19)
 }
 export const DEFAULT_HEADING_MODEL: HeadingModel = {
   baseDeg: 0.2, driftDegPerMin: 0.3, stillDriftDegPerMin: 0.03, pathPct: 0.02, scalePct: 1.0, factor: 1,
+  placeDeg: 1.0, bracketYawDeg: 0.5,
 };
 
 export type HeadingLossReason = 'NO_SNAP' | 'NO_GYRO' | 'GYRO_BAD' | 'LOST';
@@ -103,6 +106,11 @@ export interface HeadingDelta {
   dPsiDeg: number; // 대상 방위 − 기준 방위
   uncDeg: number; // δψ (모르면 180)
   reason?: HeadingLossReason;
+  /** CHAIN: 기준에서 자이로로 / ANCHOR: 방향을 아는 다른 측정에서 자이로로 / PIECE: 이 PIECE 이전 측정(표준 위치 가정) */
+  source?: 'CHAIN' | 'ANCHOR' | 'PIECE';
+  anchorId?: string;
+  /** 자이로 값과 이 PIECE 이전 측정 값이 크게 다름 (휴대폰 위치 확인) */
+  mismatchDeg?: number;
 }
 
 /** 두 스냅샷 사이 방위 차이와 불확실성 */

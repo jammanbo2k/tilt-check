@@ -1,6 +1,6 @@
 // 주머니 모드: 화면은 켜 둔 채 터치를 막아 이동 중 방향 추적을 이어 간다 (§16, §17)
 // 화면에는 잠금 해제 방법만 보인다. 주머니 모드 중에는 자동 캡처도 멈춘다.
-import { h, keepAwake, vibrate, toast } from './dom';
+import { h, stayAwake, markActivity, vibrate, toast } from './dom';
 import { sensors } from '../sensor/hub';
 import type { Measurement } from '../db/types';
 
@@ -26,7 +26,9 @@ export async function enterPocketMode() {
   if (!sensors.running) {
     try { await sensors.start(); } catch (e: any) { toast(String(e?.message ?? e), 'err', 4000); return; }
   }
-  await keepAwake(true);
+  stayAwake();
+  // 들고 이동하는 동안은 활동으로 본다 (30분 유휴 해제에 걸리지 않게)
+  const act = setInterval(() => { if (!sensors.heading.still) markActivity(); }, 5000);
   const title = h('div', { class: 'pk-title' }, '화면을 길게 누르세요');
   const sub = h('div', { class: 'pk-sub' }, '원이 다 차면 잠금이 풀립니다');
   const ring = ringSvg();
@@ -54,6 +56,8 @@ export async function enterPocketMode() {
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) overlay.addEventListener(ev, () => { if (held) reset(true); });
   overlay.addEventListener('contextmenu', (e) => e.preventDefault());
   const exit = () => {
+    clearInterval(act);
+    markActivity();
     clearTimeout(msgT);
     overlay?.remove();
     overlay = null;

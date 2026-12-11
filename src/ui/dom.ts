@@ -93,6 +93,7 @@ export async function keepAwake(on: boolean): Promise<boolean> {
   try {
     if (on) {
       if (!('wakeLock' in navigator)) return false;
+      if (wakeLock && !wakeLock.released) return true;
       wakeLock = await (navigator as any).wakeLock.request('screen');
       return true;
     }
@@ -119,3 +120,25 @@ export function numInput(value: number | undefined, opts: { step?: number; min?:
 }
 
 export const numVal = (el: HTMLInputElement): number | undefined => (el.value.trim() === '' ? undefined : Number(el.value));
+
+// ── 화면 켜짐 유지 정책 (§19) ──
+// 화면이 꺼지면 자이로 방향 추적이 끊겨 기준을 다시 재야 한다. 측정을 시작한 뒤로는 화면을 켜 두고,
+// 다른 앱에 다녀오면 다시 켠다. 30분 동안 아무 조작이 없으면 놓아 준다 (배터리).
+let awakeWanted = false;
+let lastActivity = Date.now();
+let awakePolicyOn = false;
+const IDLE_MS = 30 * 60 * 1000;
+export function stayAwake() {
+  awakeWanted = true;
+  lastActivity = Date.now();
+  void keepAwake(true);
+  if (awakePolicyOn) return;
+  awakePolicyOn = true;
+  const touch = () => { lastActivity = Date.now(); if (awakeWanted) void keepAwake(true); };
+  document.addEventListener('pointerdown', touch, true);
+  window.addEventListener('hashchange', touch);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && awakeWanted) void keepAwake(true); });
+  setInterval(() => { if (awakeWanted && Date.now() - lastActivity > IDLE_MS) void keepAwake(false); }, 60 * 1000);
+}
+/** 측정·이동 같은 활동 알림 (터치가 없어도 유휴로 보지 않게) */
+export function markActivity() { lastActivity = Date.now(); }

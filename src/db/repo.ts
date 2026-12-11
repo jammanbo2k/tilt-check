@@ -25,6 +25,12 @@ export async function getSettings(): Promise<Settings> {
     settingsCache.settingsVersion = 3;
     await put('kv', { key: 'settings', value: { ...settingsCache } });
   }
+  // v1.6: 안정 유지 시간을 모든 휴대폰에서 700 ms로
+  if (row && (row.value.settingsVersion ?? 1) < 4) {
+    settingsCache.holdMs = 700;
+    settingsCache.settingsVersion = 4;
+    await put('kv', { key: 'settings', value: { ...settingsCache } });
+  }
   return settingsCache;
 }
 /** 백업 복원 후 캐시 무효화 */

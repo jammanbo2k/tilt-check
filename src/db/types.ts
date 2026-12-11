@@ -139,7 +139,7 @@ export interface Settings {
   standardAlign: AlignCode; // 회사 표준 정렬 (normal 부재에 밀착하는 휴대폰 변)
   standardRootEdge: RootEdge; // 회사 표준 루트변
   headingModel: HeadingModel; // 자이로 방위 불확실성 모델 (§16)
-  autoPocket: boolean; // 기준 측정 직후·대상 결과 3초 뒤 자동 주머니 모드 (§17)
+  autoPocket: boolean; // 기준 측정 직후·대상 합격 3초 뒤 자동 주머니 모드 (§17, §18)
   gyroUnitScale: number; // rotationRate → rad/s
   gyroSign: 1 | -1;
   gyroUnitLocked: boolean;
@@ -159,7 +159,7 @@ export const DEFAULT_SETTINGS: Settings = {
   windowMs: 2000,
   motionThrDeg: 0.5,
   semThrDeg: 0.02,
-  holdMs: 1500,
+  holdMs: 700, // 안정 유지 시간 (v1.6: 모든 휴대폰 700 ms)
   autoCapture: true,
   stabilityTimeoutS: 30,
   refValidityMin: 60,
@@ -192,7 +192,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gyroUnitLocked: false,
   gyroStatus: 'UNCHECKED',
   gyroCheckedAt: 0,
-  settingsVersion: 3,
+  settingsVersion: 4,
 };
 
 export const QUALITY_FLAG_LABEL: Record<string, string> = {
@@ -209,6 +209,8 @@ export const QUALITY_FLAG_LABEL: Record<string, string> = {
   UNOBS: '판정 불가 성분',
   SIM: '시뮬레이터 측정',
   HEADING_LOST: '방향 끊김',
+  HEADING_PIECE: '방향: 이 PIECE 이전 측정 기준',
+  HEADING_MISMATCH: '휴대폰 위치 확인 필요',
   GYRO_UNCHECKED: '자이로 미확인',
 };
 
