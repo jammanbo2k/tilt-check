@@ -385,13 +385,38 @@ ol.reps { font-size: .9rem; }
 @keyframes linkpulse { 50% { box-shadow: 0 0 0 5px transparent; opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .link-line.ok .link-dot { animation: none; } }
 
-.pocket { position: fixed; inset: 0; z-index: 9999; background: #000; color: #cfd6dc; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 32px; text-align: center; touch-action: none; user-select: none; -webkit-user-select: none; }
-.pk-title { font-size: 1.6rem; font-weight: 900; color: var(--mark); }
-.pk-sub { font-size: .95rem; max-width: 22em; }
-.pk-status { white-space: pre-line; font-size: .9rem; color: #8fa0ad; max-width: 24em; }
-.pk-ring { width: 96px; height: 96px; border-radius: 50%; border: 3px solid #2a333b; margin-top: 18px; position: relative; }
-.pk-ring::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 3px solid var(--mark); clip-path: inset(0 100% 0 0); }
-.pk-ring.on::after { animation: pkhold 1s linear forwards; }
-@keyframes pkhold { to { clip-path: inset(0 0 0 0); } }
-.pk-hint { font-size: .8rem; color: #5d6a75; }
+.pocket { position: fixed; inset: 0; z-index: 9999; background: #000; color: #e9edf1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 32px; text-align: center; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pk-lock { position: absolute; top: max(20px, env(safe-area-inset-top)); left: 0; right: 0; font-size: .85rem; color: #6f7b86; letter-spacing: .02em; }
+.pk-ring { width: min(56vw, 220px); height: auto; }
+.pk-track { fill: none; stroke: #232b33; stroke-width: 10; }
+.pk-fill { fill: none; stroke: var(--mark); stroke-width: 10; stroke-linecap: round; stroke-dasharray: 377; stroke-dashoffset: 377; transition: stroke-dashoffset .25s ease-out; }
+.pocket.holding .pk-fill { stroke-dashoffset: 0; transition: stroke-dashoffset 1.5s linear; }
+.pk-finger circle { fill: var(--mark); }
+.pk-finger .pk-wave { fill: none; stroke: var(--mark); stroke-width: 2; opacity: 0; transform-origin: 70px 70px; animation: pkwave 2.4s ease-out infinite; }
+.pk-finger .pk-wave.w2 { animation-delay: .4s; }
+.pocket.holding .pk-wave { animation: none; opacity: 0; }
+@keyframes pkwave { 0% { opacity: .7; transform: scale(.6); } 70% { opacity: 0; transform: scale(1.25); } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pk-finger .pk-wave { animation: none; opacity: .35; } }
+.pk-title { font-size: 1.7rem; font-weight: 900; color: #fff; line-height: 1.25; }
+.pk-sub { font-size: 1.05rem; color: #aab6c2; }
 html.pocket-on, html.pocket-on body { overflow: hidden; }
+
+/* ───────── §17 타워 브라켓 배치 (정렬 표준) ───────── */
+.g-head { fill: #ffc72c; stroke: #15202b; stroke-width: 1; }
+.tower-plan { display: block; margin: 8px auto 0; max-width: 100%; height: auto; }
+.tower-plan text { font-family: inherit; }
+.tp-plate { fill: #f6c46a; stroke: #8a5a12; stroke-width: 1.5; }
+.tp-root { stroke: #1f5fbf; stroke-width: 6; stroke-linecap: round; }
+.tp-web { fill: #2a4d80; }
+.tp-brk { fill: #5b6672; }
+.tp-phone { fill: #1d2433; stroke: #0b1016; stroke-width: 1; }
+.tp-screen { fill: #5d8fd6; }
+.tp-head { fill: #ffc72c; }
+.tp-touch { stroke: #e0262f; stroke-width: 5; stroke-linecap: round; }
+.tp-t { font-size: 14px; font-weight: 700; fill: #4a5866; }
+.tp-end { font-size: 14px; font-weight: 800; fill: #1f5fbf; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
+.tp-l { font-size: 14px; font-weight: 700; fill: #15202b; paint-order: stroke; stroke: #f6c46a; stroke-width: 3px; }
+.tp-l2 { font-size: 14px; font-weight: 700; fill: #7a4a08; }
+@media (prefers-color-scheme: dark) {
+  .tp-t { fill: #aab6c2; } .tp-end { fill: #7fb0ff; stroke: #1b232c; }
+}
