@@ -1,7 +1,9 @@
 // 설정 / 내보내기·백업 / 진단
 import { h, toast, field, numInput, numVal, fmt, ask, svg } from '../dom';
 import { screen, tabScreen, sensorGate } from '../layout';
-import { app, loadState } from '../state';
+import { app, loadState, configureHeading } from '../state';
+import { HeadingSnap, headingDelta, headingErrorBoundDeg, wrap180, DEFAULT_HEADING_MODEL } from '../../sensor/heading';
+import { pocketButton } from '../pocket';
 import { saveSettings, saveDevice, listHulls, listBlocks, invalidateSettings } from '../../db/repo';
 import { clearAll } from '../../db/idb';
 import { Settings } from '../../db/types';
@@ -17,7 +19,7 @@ import { rootPicto } from '../pictos';
 import { ALIGN_CODES, ALIGN_LABEL, AlignCode } from '../../math/frames';
 import { RootEdge, autoRootLabels } from '../../math/compare';
 
-type NumKey = { [K in keyof Settings]: Settings[K] extends number ? K : never }[keyof Settings];
+type NumKey = { [K in keyof Settings]-?: Settings[K] extends number ? K : never }[keyof Settings];
 
 export async function settingsScreen(): Promise<HTMLElement> {
   const s = app.settings;
@@ -174,6 +176,12 @@ export function diagScreen(): HTMLElement {
   const menu = () => body.replaceChildren(
     h('div', { class: 'card' }, h('h3', null, '반복성 진단'), h('p', null, '같은 면에서 휴대폰을 들었다 놓기를 반복해 판독값의 흩어짐을 봅니다. 돌출부 흔들림도 여기서 드러납니다.'), h('button', { class: 'btn primary', onclick: repeat }, '시작')),
     h('div', { class: 'card' }, h('h3', null, '현장 부호 검증 (1 mm 심)'), h('p', null, '평판에 1 mm 심을 끼워 앱의 수정 방향 안내가 맞는지 확인합니다. 설치 직후와 기기 교체 시 꼭 해 보세요.'), h('button', { class: 'btn primary', onclick: signCheck }, '시작')),
+    h('div', { class: 'card' }, h('h3', null, '자이로 · 방향 이어받기'),
+      h('p', null, '기준을 잰 뒤 대상까지 휴대폰이 돈 각도를 자이로로 이어받습니다. 실제 이동 경로로 한 바퀴 돌고 같은 자리에 다시 놓아 이 휴대폰의 누적 오차를 확인하세요.'),
+      gyroSummary(),
+      h('div', { class: 'row gap' },
+        h('button', { class: 'btn primary', onclick: closure }, '되돌아오기 시험'),
+        h('button', { class: 'btn', onclick: async () => { await saveSettings({ headingModel: { ...DEFAULT_HEADING_MODEL } }); configureHeading(); toast('오차 모델을 기본값으로 되돌렸습니다.', 'ok'); menu(); } }, '오차 모델 기본값'))),
     h('div', { class: 'card' }, h('h3', null, '센서 정보'), sensorGate(() => sensorInfo())),
     h('div', { class: 'card' }, h('h3', null, '가상 센서 (교육·시연용)'),
       h('p', { class: 'muted' }, sensors.isSim ? '지금 가상 센서로 동작 중입니다. 측정 기록에 「시뮬레이터 측정」이 표시됩니다.' : '실제 센서로 동작 중입니다.'),
@@ -244,6 +252,79 @@ export function diagScreen(): HTMLElement {
     body.replaceChildren(sensorGate(() => { step1(); }));
   };
 
+  function gyroSummary(): HTMLElement {
+    const st = app.settings;
+    const unit = Math.abs(st.gyroUnitScale - 1) < 1e-9 ? 'rad/s' : 'deg/s';
+    const checked = st.gyroCheckedAt ? `${new Date(st.gyroCheckedAt).toLocaleDateString()} 보정 때 ${fmt(st.gyroCheckDeg ?? 0, 1)}°로 읽음` : '아직 확인 안 함 (보정 때 자동 확인)';
+    const label = { OK: '정상', BAD: '이상 — 방향 이어받기 사용 안 함', UNCHECKED: '미확인', NONE: '없음' }[st.gyroStatus];
+    return h('table', { class: 'kv' },
+      h('tr', null, h('th', null, '상태'), h('td', { class: st.gyroStatus === 'BAD' ? 'err-text' : '' }, label)),
+      h('tr', null, h('th', null, '확인'), h('td', null, checked)),
+      h('tr', null, h('th', null, '단위·부호'), h('td', null, `${unit} · ${st.gyroSign > 0 ? '정방향' : '반전'}${st.gyroUnitLocked ? '' : ' (자동 판별 중)'}`)),
+      h('tr', null, h('th', null, '오차 모델 배율'), h('td', null, `×${fmt(st.headingModel.factor, 2)} (이동 ${fmt(st.headingModel.driftDegPerMin * st.headingModel.factor, 2)}°/분)`)));
+  }
+
+  /** 되돌아오기 시험: 같은 자리에 다시 놓았을 때 자이로 방위가 얼마나 어긋나는지 */
+  const closure = () => {
+    let a: HeadingSnap | undefined;
+    const live = h('pre', { class: 'mono' }, '');
+    const liveT = setInterval(() => {
+      const hd = sensors.heading;
+      const sn = hd.snapshot();
+      const d = a && a.chain === sn.chain ? wrap180(sn.yawDeg - a.yawDeg) : NaN;
+      live.textContent = `추적 ${sn.chain ? '중' : '끊김'} · ${hd.still ? '정지' : '움직임'}${isNaN(d) ? '' : ` · 처음 대비 방위 ${fmt(d, 1)}°`}\n경과 ${a ? fmt((sn.t - a.t) / 60000, 1) : '0'}분 · 누적 회전 ${a ? fmt(Math.abs(sn.turnDeg - a.turnDeg), 0) : '0'}°`;
+    }, 500);
+    onLeave(() => clearInterval(liveT));
+    const step1 = () => {
+      cw?.destroy();
+      cw = captureWidget({ buttonLabel: '출발 위치 캡처', onCapture: (pt) => { a = pt.heading; setTimeout(step2, 800); } });
+      body.replaceChildren(sensorGate(() => h('div', { class: 'card' },
+        h('h3', null, '1. 출발 위치'),
+        h('p', null, '평평한 곳에 휴대폰을 놓고 둘레를 분필로 표시하세요. 휴대폰 한 변을 부재 모서리에 붙이면 더 정확합니다.'),
+        cw!.el) as HTMLElement));
+    };
+    const step2 = () => {
+      cw?.destroy();
+      cw = captureWidget({ buttonLabel: '돌아와서 캡처', autoCapture: false, onCapture: (pt) => setTimeout(() => result(pt.heading), 500) });
+      body.replaceChildren(h('div', { class: 'card' },
+        h('h3', null, '2. 실제 이동 경로로 다녀오기'),
+        h('p', null, '평소처럼 대상까지 가는 길(사다리 포함)을 다녀오세요. 주머니에 넣어도 됩니다. 화면은 끄지 마세요.'),
+        h('p', null, '돌아와서 처음 표시한 자리에 ', h('b', null, '같은 방향'), '으로 놓고 캡처를 누르세요.'),
+        live, pocketButton(), cw.el));
+    };
+    const result = async (b?: HeadingSnap) => {
+      cw?.destroy();
+      const m = app.settings.headingModel;
+      const hd = headingDelta(a, b, m);
+      if (!a || !b || !hd.known) {
+        body.replaceChildren(h('div', { class: 'card' }, h('h3', null, '결과'),
+          h('div', { class: 'warnbox' }, h('b', null, '도중에 방향 추적이 끊겼습니다'), h('p', null, '화면이 꺼졌거나 앱을 벗어났습니다. 화면을 켠 채로 다시 시험하세요.')),
+          h('button', { class: 'btn', onclick: menu }, '진단 메뉴로')));
+        return;
+      }
+      const err = Math.abs(wrap180(b.yawDeg - a.yawDeg));
+      const mins = (b.t - a.t) / 60000;
+      const rawPart = Math.max(1e-3, (hd.uncDeg - m.baseDeg) / m.factor);
+      const newFactor = Math.min(5, Math.max(0.3, (2 * err) / rawPart));
+      const ok = err <= hd.uncDeg;
+      body.replaceChildren(h('div', { class: 'card' }, h('h3', null, '결과'),
+        h('table', { class: 'kv' },
+          h('tr', null, h('th', null, '실제 방위 어긋남'), h('td', null, h('b', null, `${fmt(err, 2)}°`))),
+          h('tr', null, h('th', null, '앱이 예상한 오차'), h('td', null, `±${fmt(hd.uncDeg, 2)}°`)),
+          h('tr', null, h('th', null, '경과 · 누적 회전'), h('td', null, `${fmt(mins, 1)}분 · ${fmt(Math.abs(b.turnDeg - a.turnDeg), 0)}°`)),
+          h('tr', null, h('th', null, '블록 기울기별 판정 오차'), h('td', null, [1, 2, 4].map((al) => `${al}°→±${fmt(headingErrorBoundDeg(al, err), 3)}°`).join(' · ')))),
+        h('div', { class: `verdict ${ok ? 'pass' : 'fail'}` }, h('div', { class: 'v-ico' }, ok ? '✔' : '✖'),
+          h('div', null, h('div', { class: 'v-title' }, ok ? '예상 범위 안' : '예상보다 큼'),
+            h('div', { class: 'v-sub' }, ok ? '오차 모델이 안전 쪽입니다.' : '오차 모델을 이 휴대폰에 맞추세요. 맞추지 않으면 판정이 낙관적일 수 있습니다.'))),
+        h('p', { class: 'muted' }, `이 결과로 맞추면 오차 모델 배율이 ×${fmt(m.factor, 2)} → ×${fmt(newFactor, 2)} 가 됩니다 (실제 어긋남의 2배를 예상 오차로).`),
+        h('div', { class: 'row gap' },
+          h('button', { class: 'btn primary', onclick: async () => { await saveSettings({ headingModel: { ...m, factor: newFactor } }); configureHeading(); toast('오차 모델을 이 휴대폰에 맞췄습니다.', 'ok'); menu(); } }, '이 휴대폰에 맞추기'),
+          h('button', { class: 'btn', onclick: step1 }, '다시 시험'),
+          h('button', { class: 'btn', onclick: menu }, '진단 메뉴로'))));
+    };
+    step1();
+  };
+
   const sensorInfo = (): HTMLElement => {
     const out = h('pre', { class: 'mono' }, '…');
     let n = 0, t0 = performance.now();
@@ -251,7 +332,7 @@ export function diagScreen(): HTMLElement {
       n++;
       const t = performance.now();
       if (t - t0 > 500) {
-        out.textContent = `소스: ${sensors.isSim ? '시뮬레이터' : 'DeviceMotion'}\n샘플률: ${(n / ((t - t0) / 1000)).toFixed(0)} Hz\n축 부호: ${sensors.axisSign}\ng0: ${app.device?.g0.toFixed(3) ?? '-'}\nax ${a[0].toFixed(3)}  ay ${a[1].toFixed(3)}  az ${a[2].toFixed(3)}\n보정: ${app.cal ? `ox ${app.cal.ox.toFixed(3)}°, oy ${app.cal.oy.toFixed(3)}°` : '없음'}\n루트 좌표 검사: r(Y-)=${rootFrame('Y-').r.map((x) => x.toFixed(0)).join(',')}`;
+        out.textContent = `소스: ${sensors.isSim ? '시뮬레이터' : 'DeviceMotion'}\n샘플률: ${(n / ((t - t0) / 1000)).toFixed(0)} Hz\n축 부호: ${sensors.axisSign}\ng0: ${app.device?.g0.toFixed(3) ?? '-'}\nax ${a[0].toFixed(3)}  ay ${a[1].toFixed(3)}  az ${a[2].toFixed(3)}\n보정: ${app.cal ? `ox ${app.cal.ox.toFixed(3)}°, oy ${app.cal.oy.toFixed(3)}°` : '없음'}\n루트 좌표 검사: r(Y-)=${rootFrame('Y-').r.map((x) => x.toFixed(0)).join(',')}\n자이로: ${sensors.lastGyro ? sensors.lastGyro.map((x) => x.toFixed(2)).join('  ') : '없음'} · 바이어스 ${sensors.heading.bias.map((x) => (x * 57.2958).toFixed(3)).join(' ')}°/s · ${sensors.heading.still ? '정지' : '움직임'} · 끊김 ${sensors.heading.breaks}회`;
         n = 0; t0 = t;
       }
     });

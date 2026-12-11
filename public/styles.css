@@ -365,3 +365,33 @@ ol.reps { font-size: .9rem; }
 .sv { width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
 .simbtn { background: #374151; color: #fff; border: 1px solid #6b7280; border-radius: 6px; padding: 4px 8px; font-size: .74rem; cursor: pointer; }
 .simbtn.on { background: var(--mark); color: var(--mark-ink); }
+
+/* ───────── §16 방향 이어받기 ───────── */
+.verdict.undet { background: #8a5a00; }
+@media (prefers-color-scheme: dark) { .verdict.undet { background: #7a5208; } }
+.res-ico.u { background: var(--warn-soft); color: var(--warn); }
+.live-panel.undet { background: var(--warn-soft); box-shadow: inset 0 0 0 3px var(--warn); }
+.live-panel.undet .live-big { color: var(--warn); }
+.link-line { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; margin: 12px 0; padding: 10px 12px; border-radius: 10px; background: var(--pass-soft); }
+.card .link-line { margin-bottom: 0; }
+.link-actions { grid-column: 1 / -1; display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+.link-line b { display: block; font-size: .92rem; }
+.link-line div > span { display: block; font-size: .8rem; color: var(--ink-2); }
+.link-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pass); }
+.link-line.warn { background: var(--warn-soft); } .link-line.warn .link-dot { background: var(--warn); }
+.link-line.lost { background: var(--fail-soft); } .link-line.lost .link-dot { background: var(--fail); }
+.link-line.lost b { color: var(--fail); }
+.link-line.ok .link-dot { animation: linkpulse 2s ease-in-out infinite; }
+@keyframes linkpulse { 50% { box-shadow: 0 0 0 5px transparent; opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .link-line.ok .link-dot { animation: none; } }
+
+.pocket { position: fixed; inset: 0; z-index: 9999; background: #000; color: #cfd6dc; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 32px; text-align: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pk-title { font-size: 1.6rem; font-weight: 900; color: var(--mark); }
+.pk-sub { font-size: .95rem; max-width: 22em; }
+.pk-status { white-space: pre-line; font-size: .9rem; color: #8fa0ad; max-width: 24em; }
+.pk-ring { width: 96px; height: 96px; border-radius: 50%; border: 3px solid #2a333b; margin-top: 18px; position: relative; }
+.pk-ring::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 3px solid var(--mark); clip-path: inset(0 100% 0 0); }
+.pk-ring.on::after { animation: pkhold 1s linear forwards; }
+@keyframes pkhold { to { clip-path: inset(0 0 0 0); } }
+.pk-hint { font-size: .8rem; color: #5d6a75; }
+html.pocket-on, html.pocket-on body { overflow: hidden; }

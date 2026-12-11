@@ -1,6 +1,8 @@
 import type { V3 } from '../math/vec';
 import type { AlignCode } from '../math/frames';
 import type { RootInfo, EvalResult, RootEdge } from '../math/compare';
+import type { HeadingSnap, HeadingModel, HeadingDelta, GyroStatus } from '../sensor/heading';
+import { DEFAULT_HEADING_MODEL } from '../sensor/heading';
 
 export interface Hull { id: string; hullNo: string; createdAt: number; updatedAt: number }
 export interface Block { id: string; hullId: string; blockNo: string; createdAt: number; updatedAt: number }
@@ -53,10 +55,11 @@ export interface MeasPoint {
   stdDeg: number;
   semDeg: number;
   durationS: number;
+  heading?: HeadingSnap; // 캡처 순간 자이로 방위
 }
 
 /** 판정 결과 + 판정에 사용한 허용치 (사후 감사용) */
-export type StoredResult = EvalResult & { tolAngleDeg: number; tolTipMm?: number };
+export type StoredResult = EvalResult & { tolAngleDeg: number; tolTipMm?: number; heading?: HeadingDelta };
 
 export interface Measurement {
   id: string;
@@ -71,6 +74,7 @@ export interface Measurement {
   calibrationId?: string;
   mountProfile: string;
   alignCode: AlignCode;
+  heading?: HeadingSnap; // 측정 순간 자이로 방위 (§16)
   result?: StoredResult;
   driftDeg?: number; // REF_RECHECK: 이전 기준 대비 자세 드리프트
   crossCheck?: { baseDistMm: number; tipDistMm: number; derivedDeg: number };
@@ -134,6 +138,13 @@ export interface Settings {
   sound: boolean;
   standardAlign: AlignCode; // 회사 표준 정렬 (normal 부재에 밀착하는 휴대폰 변)
   standardRootEdge: RootEdge; // 회사 표준 루트변
+  headingModel: HeadingModel; // 자이로 방위 불확실성 모델 (§16)
+  gyroUnitScale: number; // rotationRate → rad/s
+  gyroSign: 1 | -1;
+  gyroUnitLocked: boolean;
+  gyroStatus: GyroStatus; // 보정 때 180° 돌림으로 확인
+  gyroCheckDeg?: number; // 180° 돌림을 자이로가 읽은 값
+  gyroCheckedAt: number;
   settingsVersion: number;
 }
 
@@ -173,7 +184,13 @@ export const DEFAULT_SETTINGS: Settings = {
   sound: true,
   standardAlign: 'TOP',
   standardRootEdge: 'Y+', // 타워 브라켓: 휴대폰 윗변을 ③ 브라켓에 밀착, 루트(외판 접합 변)는 브라켓 너머
-  settingsVersion: 2,
+  headingModel: { ...DEFAULT_HEADING_MODEL },
+  gyroUnitScale: Math.PI / 180,
+  gyroSign: 1,
+  gyroUnitLocked: false,
+  gyroStatus: 'UNCHECKED',
+  gyroCheckedAt: 0,
+  settingsVersion: 3,
 };
 
 export const QUALITY_FLAG_LABEL: Record<string, string> = {
@@ -189,6 +206,8 @@ export const QUALITY_FLAG_LABEL: Record<string, string> = {
   ALPHA_WARN: '급경사면(정렬 민감)',
   UNOBS: '판정 불가 성분',
   SIM: '시뮬레이터 측정',
+  HEADING_LOST: '방향 끊김',
+  GYRO_UNCHECKED: '자이로 미확인',
 };
 
 export const CODE_LABEL: Record<string, string> = {
@@ -198,6 +217,7 @@ export const CODE_LABEL: Record<string, string> = {
   TRIM: '트리밍 필요',
   UNOBS: '판정 불가 성분',
   ADJUST: '수정 필요',
+  UNDET: '판정 불가',
 };
 
 export const KIND_LABEL: Record<MeasurementKind, string> = {

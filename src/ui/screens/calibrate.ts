@@ -7,7 +7,9 @@ import { captureWidget } from '../capture';
 import { computeOffset } from '../../math/calibration';
 import { saveCalibration, saveSettings } from '../../db/repo';
 import { onLeave, go } from '../router';
-import { V3 } from '../../math/vec';
+import { V3, DEG } from '../../math/vec';
+import { HeadingSnap } from '../../sensor/heading';
+import { configureHeading } from '../state';
 
 function rotPicto(deg: number): string {
   return `<svg viewBox="0 0 200 150" width="200" height="150">
@@ -27,6 +29,7 @@ export function calibrateScreen(): HTMLElement {
   const body = h('div');
   let method: '2POS' | '4POS' = '2POS';
   const readings: V3[] = [];
+  const snaps: (HeadingSnap | undefined)[] = [];
   let cw: ReturnType<typeof captureWidget> | null = null;
   onLeave(() => cw?.destroy());
 
@@ -54,6 +57,7 @@ export function calibrateScreen(): HTMLElement {
       buttonLabel: `${angles[i]}° 위치 캡처`,
       onCapture: (pt) => {
         readings[i] = pt.uRaw;
+        snaps[i] = pt.heading;
         setTimeout(() => step(i + 1), 700);
       },
     });
@@ -64,8 +68,29 @@ export function calibrateScreen(): HTMLElement {
       cw.el));
   };
 
+  /** 돌린 각도를 자이로가 몇 도로 읽었는지로 자이로 단위·배율 확인 (§16) */
+  const gyroCheck = async (): Promise<HTMLElement | null> => {
+    const n = method === '2POS' ? 2 : 4;
+    const ss = snaps.slice(0, n);
+    if (ss.some((x) => !x) || ss[0]!.gyro === 'NONE') return h('tr', null, h('th', null, '자이로'), h('td', { class: 'warn-text' }, '값 없음 · 방향 이어받기를 쓸 수 없습니다'));
+    if (ss.some((x) => !x!.chain || x!.chain !== ss[0]!.chain)) return h('tr', null, h('th', null, '자이로 확인'), h('td', { class: 'warn-text' }, '도중에 끊겨 확인 못 함'));
+    const expected = method === '2POS' ? 180 : 270;
+    const read = Math.abs(ss[n - 1]!.turnDeg - ss[0]!.turnDeg);
+    const s0 = app.settings;
+    let unitScale = s0.gyroUnitScale;
+    let readDeg = read;
+    if (read > expected / 57.3 * 0.85 && read < expected / 57.3 * 1.15) { unitScale = s0.gyroUnitScale * (180 / Math.PI); readDeg = read * (180 / Math.PI); }
+    else if (read > expected * 57.3 * 0.85 && read < expected * 57.3 * 1.15) { unitScale = s0.gyroUnitScale * DEG; readDeg = read * DEG; }
+    const ok = Math.abs(readDeg - expected) <= expected * 0.07;
+    await saveSettings({ gyroStatus: ok ? 'OK' : 'BAD', gyroCheckDeg: readDeg, gyroCheckedAt: Date.now(), ...(ok ? { gyroUnitScale: unitScale, gyroUnitLocked: true } : {}) });
+    configureHeading();
+    return h('tr', null, h('th', null, '자이로 확인'),
+      h('td', { class: ok ? '' : 'err-text' }, `${expected}° 돌림을 ${fmt(readDeg, 1)}°로 읽음 ${ok ? '✓' : '— 방향 이어받기 사용 안 함'}`));
+  };
+
   const finish = async () => {
     cw?.destroy();
+    const gyroRow = await gyroCheck();
     const res = computeOffset(readings.slice(0, method === '2POS' ? 2 : 4));
     const bad = res.residualDeg !== undefined && res.residualDeg > app.settings.calResidualThrDeg;
     body.replaceChildren(h('div', { class: 'card' },
@@ -73,7 +98,8 @@ export function calibrateScreen(): HTMLElement {
       h('table', { class: 'kv' },
         h('tr', null, h('th', null, 'x축 오프셋'), h('td', null, `${fmt(res.ox, 3)}°`)),
         h('tr', null, h('th', null, 'y축 오프셋'), h('td', null, `${fmt(res.oy, 3)}°`)),
-        res.residualDeg !== undefined ? h('tr', null, h('th', null, '4방향 잔차'), h('td', { class: bad ? 'err-text' : '' }, `${fmt(res.residualDeg, 3)}°`)) : null),
+        res.residualDeg !== undefined ? h('tr', null, h('th', null, '4방향 잔차'), h('td', { class: bad ? 'err-text' : '' }, `${fmt(res.residualDeg, 3)}°`)) : null,
+        gyroRow),
       bad ? h('div', { class: 'warnbox' }, h('b', null, '잔차가 큽니다.'), h('p', null, '바닥면이 흔들리거나 휴대폰이 돌출부 위에서 흔들립니다. 지그판을 쓰거나 바닥을 바꿔 다시 보정하세요.')) : null,
       Math.hypot(res.ox, res.oy) > 3 ? h('div', { class: 'warnbox' }, h('p', null, '오프셋이 3°를 넘습니다. 돌출부가 큰 케이스로 보입니다. 지그판 사용을 권장합니다.')) : null,
       h('div', { class: 'row gap' },

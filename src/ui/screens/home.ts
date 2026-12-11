@@ -9,7 +9,10 @@ import { go, onLeave } from '../router';
 import { V3, norm } from '../../math/vec';
 import { workBlock, blockReference } from './piece';
 import { coverGuideHTML } from '../../viz/guides';
+import { linkLine } from '../headingStatus';
+import { pocketButton } from '../pocket';
 import { fmt } from '../dom';
+import { verdictOf, VERDICT_LABEL, VERDICT_ICO, VERDICT_CLS, thetaText } from '../verdict';
 
 /** 홈: 작업 블록 판 → 기준 상태 → 할 일 하나 → 오늘 결과 */
 export async function homeScreen(): Promise<HTMLElement> {
@@ -54,7 +57,8 @@ export async function homeScreen(): Promise<HTMLElement> {
           h('b', null, !rm ? '기준 측정 전' : valid ? `기준 유효, ${left}분 남음` : '기준 유효시간 지남'),
           h('span', null, !rm ? '이 블록의 기준을 먼저 재야 대상을 잴 수 있습니다' : `${ageText(Date.now() - rm.createdAt)} 측정 · 면 기울기 ${fmt(rm.alphaDeg, 1)}°`)),
         rm ? h('a', { class: 'btn small', href: '#/ref' }, valid ? '다시 재기' : '기준 재측정') : null,
-        rm ? h('div', { class: 'ref-meter' }, h('i', { style: { width: `${valid ? Math.max(3, (left / s.refValidityMin) * 100) : 100}%` } })) : null)));
+        rm ? h('div', { class: 'ref-meter' }, h('i', { style: { width: `${valid ? Math.max(3, (left / s.refValidityMin) * 100) : 100}%` } })) : null),
+      valid ? linkLine(rm!, () => pocketButton(rm)) : null));
     if (valid) {
       body.push(h('a', { class: 'cta', href: '#/target' }, svg(ICON.measure).firstElementChild as Element,
         h('div', null, '대상 PIECE 측정', h('small', null, 'PIECE 번호만 입력하면 됩니다'))));
@@ -102,10 +106,11 @@ export async function homeScreen(): Promise<HTMLElement> {
 
 export function resRow(p: Piece, m: Measurement): HTMLElement {
   const r = m.result!;
+  const v = verdictOf(r);
   return h('a', { class: 'res-row', href: `#/result/${m.id}` },
-    h('span', { class: `res-ico ${r.pass ? 'p' : 'f'}`, 'aria-label': r.pass ? '합격' : '수정 필요' }, r.pass ? '✓' : '!'),
+    h('span', { class: `res-ico ${VERDICT_CLS[v]}`, 'aria-label': VERDICT_LABEL[v] }, VERDICT_ICO[v]),
     h('div', null, h('b', null, p.pieceNo), h('span', { class: 'when' }, ageText(Date.now() - m.createdAt))),
-    h('div', { class: 'val' }, `${fmt(r.thetaDeg, 2)}°`, h('small', null, r.pass ? '합격' : '수정 필요')));
+    h('div', { class: 'val' }, thetaText(r), h('small', null, VERDICT_LABEL[v])));
 }
 
 /** 초기 설정: 케이스 확인 → 센서 → 축 부호·중력 크기 감지 → 기기/측정자/프로파일 */
@@ -122,7 +127,7 @@ export function setupScreen(): HTMLElement {
       h('button', { class: 'btn primary big', onclick: step2 }, '평평한 케이스이거나 케이스를 뺐습니다')));
   const step2 = () => body.replaceChildren(h('div', { class: 'card' }, stepHead(2, '센서 켜기'), sensorGate(() => { body.replaceChildren(step3()); })));
   const step3 = () => {
-    sensors.axisSign = 1; // 감지 동안은 원시값
+    sensors.setAxisSign(1); // 감지 동안은 원시값
     const mags: number[] = [];
     const zs: number[] = [];
     let done = false;

@@ -1,6 +1,9 @@
 // 작업 블록 설정 / 기준 측정 진입 / 대상 PIECE 번호 입력 / PIECE 상세·편집
 import { h, toast, field, svg, fmt } from '../dom';
 import { screen, tabScreen, badge } from '../layout';
+import { linkLine } from '../headingStatus';
+import { pocketButton } from '../pocket';
+import { verdictOf, VERDICT_LABEL, VERDICT_BADGE, VERDICT_ICO, VERDICT_CLS, thetaText } from '../verdict';
 import { app, ageText } from '../state';
 import {
   listHulls, listBlocks, listPieces, findOrCreateHull, findOrCreateBlock, findPiece, savePiece, getPiece,
@@ -141,9 +144,9 @@ export async function targetEntry(): Promise<HTMLElement> {
   const rows = await Promise.all(targets.slice(0, 30).map(async (t) => {
     const last = (await measurementsOf(t.id)).filter((m) => m.result).pop();
     return h('a', { class: 'res-row', href: last ? `#/result/${last.id}` : `#/measure/${t.id}` },
-      h('span', { class: `res-ico ${!last ? 'r' : last.result!.pass ? 'p' : 'f'}` }, !last ? '·' : last.result!.pass ? '✓' : '!'),
+      h('span', { class: `res-ico ${!last ? 'r' : VERDICT_CLS[verdictOf(last.result!)]}` }, !last ? '·' : VERDICT_ICO[verdictOf(last.result!)]),
       h('div', null, h('b', null, t.pieceNo), h('span', { class: 'when' }, last ? ageText(Date.now() - last.createdAt) : '측정 전')),
-      h('div', { class: 'val' }, last ? `${fmt(last.result!.thetaDeg, 2)}°` : '', h('small', null, !last ? '' : last.result!.pass ? '합격' : '수정 필요')));
+      h('div', { class: 'val' }, last ? thetaText(last.result!) : '', h('small', null, !last ? '' : VERDICT_LABEL[verdictOf(last.result!)])));
   }));
   return tabScreen('target', '대상 측정', {}, blockCard(blockLabel, '#/target'),
     h('div', { class: 'piece-entry' },
@@ -152,6 +155,7 @@ export async function targetEntry(): Promise<HTMLElement> {
       suggestion ? h('button', { class: 'next-chip', onclick: () => start(suggestion) }, h('span', null, '다음 번호로 바로 측정'), h('b', null, suggestion)) : null,
       h('button', { class: 'btn primary big', onclick: () => start(input.value) }, '측정 시작'),
       h('span', { class: 'hint', style: { textAlign: 'center' } }, `기준 측정 ${ageText(Date.now() - refMeas.createdAt)} · 유효 ${app.settings.refValidityMin}분`)),
+    linkLine(refMeas, () => pocketButton(refMeas)),
     rows.length ? h('div', { class: 'section-title' }, `이 블록의 PIECE ${targets.length}개`) : null,
     rows.length ? h('div', { class: 'card' }, rows) : null);
 }
@@ -194,7 +198,7 @@ export async function pieceDetailScreen(params: Record<string, string>): Promise
         h('b', null, KIND_LABEL[m.kind]),
         h('div', { class: 'muted' }, `${new Date(m.createdAt).toLocaleString()} · ${m.inspector}`),
         m.qualityFlags.length ? h('div', { class: 'flags' }, m.qualityFlags.map((f) => h('span', { class: 'flag' }, QUALITY_FLAG_LABEL[f] ?? f))) : null),
-      r ? h('div', { class: 'right' }, badge(r.pass ? '합격' : '불합격', r.pass ? 'ok' : 'err'), h('div', { class: 'muted' }, `θ ${fmt(r.thetaDeg, 2)}°`))
+      r ? h('div', { class: 'right' }, badge(VERDICT_LABEL[verdictOf(r)], VERDICT_BADGE[verdictOf(r)]), h('div', { class: 'muted' }, `θ ${thetaText(r)}`))
         : h('div', { class: 'right' }, h('div', null, `α ${fmt(m.alphaDeg, 1)}°`), m.driftDeg !== undefined ? h('div', { class: 'muted' }, `드리프트 ${fmt(m.driftDeg, 3)}°`) : null));
   });
   const extra: HTMLElement[] = [];
@@ -203,7 +207,7 @@ export async function pieceDetailScreen(params: Record<string, string>): Promise
     const tgEls = await Promise.all(tg.map(async (t) => {
       const last = (await measurementsOf(t.id)).filter((m) => m.result).pop();
       return h('a', { class: 'list-item', href: `#/piece/${t.id}` }, h('b', null, t.pieceNo),
-        last?.result ? badge(last.result.pass ? '합격' : last.result.codes.filter((c) => c !== 'UNOBS').map((c) => CODE_LABEL[c]).join('·'), last.result.pass ? 'ok' : 'err') : badge('미측정', 'neutral'));
+        last?.result ? badge(verdictOf(last.result) === 'FAIL' ? last.result.codes.filter((c) => c !== 'UNOBS').map((c) => CODE_LABEL[c]).join('·') : VERDICT_LABEL[verdictOf(last.result)], VERDICT_BADGE[verdictOf(last.result)]) : badge('미측정', 'neutral'));
     }));
     const lr = await latestRef(p.id);
     extra.push(h('div', { class: 'card' },

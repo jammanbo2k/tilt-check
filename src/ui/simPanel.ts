@@ -18,6 +18,7 @@ export function mountSimPanel() {
   slider('caseOx', '케이스 ox°', -3, 3, 0.05);
   slider('caseOy', '케이스 oy°', -3, 3, 0.05);
   slider('noiseDeg', '잡음°', 0, 1, 0.01);
+  slider('pieceYawDeg', '대상 방향°', -180, 180, 1);
   const sync = () => panel.querySelectorAll('input[type=range]').forEach((el: any) => {
     el.value = String((simState as any)[el._key]);
     el.dispatchEvent(new Event('input'));
@@ -33,11 +34,16 @@ export function mountSimPanel() {
       h('button', { class: 'simbtn', onclick: () => preset(0, 0) }, '수평'),
       h('button', { class: 'simbtn', onclick: () => preset(40, 10) }, '경사40°'),
       h('button', { class: 'simbtn', onclick: () => preset(85, 0) }, '거의 수직'),
-      h('button', { class: 'simbtn', onclick: () => { simState.vibrateUntil = performance.now() + 4000; } }, '진동 4초')),
+      h('button', { class: 'simbtn', onclick: () => { simState.vibrateUntil = performance.now() + 4000; } }, '진동 4초'),
+      h('button', { class: 'simbtn', onclick: () => { simState.wobbleUntil = performance.now() + 8000; } }, '들고 이동 8초')),
     h('label', { class: 'simrow' }, inv, h('span', null, 'iOS형 부호 반전')));
   const panel = h('div', { id: 'simpanel', class: 'collapsed' },
     h('button', { class: 'simtoggle', onclick: () => panel.classList.toggle('collapsed') }, '🧪 가상 센서'),
     body);
   document.body.appendChild(panel);
-  (window as any).__sim = { state: simState, sync, preset };
+  /** 들고 이동: 흔들며 ms 동안 옮기고, 도착 방향을 pieceYaw로 */
+  const carry = (ms: number, pieceYaw: number) => { simState.wobbleUntil = performance.now() + ms; simState.pieceYawDeg = pieceYaw; sync(); };
+  /** 화면 꺼짐 모사: ms 동안 센서 샘플 없음 */
+  const pause = (ms: number) => { simState.pauseUntil = performance.now() + ms; };
+  (window as any).__sim = { state: simState, sync, preset, carry, pause };
 }

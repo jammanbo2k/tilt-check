@@ -19,6 +19,12 @@ export async function getSettings(): Promise<Settings> {
     settingsCache.settingsVersion = 2;
     await put('kv', { key: 'settings', value: { ...settingsCache } });
   }
+  // v1.4: 자이로 방위 모델 (새 키는 기본값으로 채워짐)
+  settingsCache.headingModel = { ...DEFAULT_SETTINGS.headingModel, ...(settingsCache.headingModel ?? {}) };
+  if (row && (row.value.settingsVersion ?? 1) < 3) {
+    settingsCache.settingsVersion = 3;
+    await put('kv', { key: 'settings', value: { ...settingsCache } });
+  }
   return settingsCache;
 }
 /** 백업 복원 후 캐시 무효화 */

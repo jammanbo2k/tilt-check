@@ -1,6 +1,6 @@
 // 앱 전역 상태: 기기, 설정, 현재 보정
 import { Device, Calibration, Settings } from '../db/types';
-import { getDevice, getSettings, latestCalibration } from '../db/repo';
+import { getDevice, getSettings, latestCalibration, saveSettings } from '../db/repo';
 import { sensors } from '../sensor/hub';
 
 export const app: { device: Device | null; settings: Settings; cal: Calibration | null } = {
@@ -9,11 +9,26 @@ export const app: { device: Device | null; settings: Settings; cal: Calibration 
   cal: null,
 };
 
+/** 자이로 방향 추적기에 저장된 설정 적용 (§16) */
+export function configureHeading() {
+  const s = app.settings;
+  const hd = sensors.heading;
+  hd.model = { ...s.headingModel };
+  hd.setUnit({ scale: s.gyroUnitScale, sign: s.gyroSign }, s.gyroUnitLocked);
+  if (s.gyroStatus === 'OK' || s.gyroStatus === 'BAD' || s.gyroStatus === 'UNCHECKED') hd.status = s.gyroStatus;
+  hd.onUnitDetected = (g) => {
+    if (g.scale !== app.settings.gyroUnitScale || g.sign !== app.settings.gyroSign || !app.settings.gyroUnitLocked)
+      void saveSettings({ gyroUnitScale: g.scale, gyroSign: g.sign, gyroUnitLocked: true });
+  };
+}
+
 export async function loadState() {
   app.settings = await getSettings();
+  configureHeading();
   app.device = (await getDevice()) ?? null;
   if (app.device) {
-    sensors.axisSign = app.device.axisSign;
+    sensors.g0 = app.device.g0;
+    sensors.setAxisSign(app.device.axisSign);
     app.cal = (await latestCalibration(app.device.id, app.settings.mountProfile)) ?? null;
   } else app.cal = null;
 }

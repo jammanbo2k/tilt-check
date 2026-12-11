@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>TILT CHECK 사용 안내 촬영</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #e3e7eb; font-family: "Noto Sans CJK KR", "Apple SD Gothic Neo", sans-serif; color: #15202b; }
+  .phone { position: absolute; left: 150px; top: 38px; width: 492px; height: 1004px; border-radius: 64px; background: #10161d; box-shadow: 0 30px 60px rgba(21,32,43,.28), inset 0 0 0 3px #2b3540; }
+  .screen { position: absolute; left: 22px; top: 22px; width: 448px; height: 960px; border-radius: 46px; overflow: hidden; background: #fff; }
+  .screen iframe { width: 400px; height: 857px; border: 0; transform: scale(1.12); transform-origin: 0 0; }
+  .tap { position: absolute; width: 74px; height: 74px; margin: -37px 0 0 -37px; border-radius: 50%; background: rgba(255,199,44,.55); box-shadow: 0 0 0 4px rgba(21,32,43,.55); pointer-events: none; display: none; z-index: 5; }
+  .panel { position: absolute; left: 790px; top: 0; right: 0; bottom: 0; padding: 120px 120px 0 0; }
+  .brand { position: absolute; right: 120px; top: 64px; font-size: 26px; font-weight: 800; letter-spacing: .02em; color: #4a5866; }
+  .brand b { display: inline-block; width: 18px; height: 18px; border-radius: 4px; background: #ffc72c; margin-right: 10px; vertical-align: -1px; }
+  .when { display: inline-block; font-size: 30px; font-weight: 800; padding: 10px 22px; border-radius: 999px; background: #15202b; color: #ffc72c; margin-top: 120px; }
+  .step { font-size: 30px; font-weight: 700; color: #7b8794; margin-top: 34px; font-variant-numeric: tabular-nums; }
+  h1 { font-size: 76px; font-weight: 900; letter-spacing: -0.03em; line-height: 1.12; margin-top: 10px; }
+  .body { font-size: 38px; line-height: 1.5; color: #3a4754; margin-top: 30px; max-width: 900px; }
+  .body em { font-style: normal; background: #ffc72c; color: #3b2a00; border-radius: 8px; padding: 0 10px; font-weight: 800; }
+  .chapters { position: absolute; left: 0; right: 120px; bottom: 96px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .chapters div { border-top: 8px solid #c8d0d8; padding-top: 14px; font-size: 26px; font-weight: 700; color: #7b8794; }
+  .chapters div.on { border-color: #ffc72c; color: #15202b; }
+  .chapters div.done { border-color: #15202b; color: #4a5866; }
+  .title-card .when { margin-top: 210px; }
+  .title-card h1 { font-size: 96px; }
+  .fade { position: absolute; inset: 0; background: #e3e7eb; opacity: 0; pointer-events: none; z-index: 20; }
+</style>
+</head>
+<body>
+  <div class="phone"><div class="screen"><iframe id="app" src="about:blank"></iframe></div><div class="tap" id="tap"></div></div>
+  <div class="panel" id="panel">
+    <div class="brand"><b></b>TILT CHECK</div>
+    <div class="when" id="when"></div>
+    <div class="step" id="step"></div>
+    <h1 id="title"></h1>
+    <div class="body" id="body"></div>
+    <div class="chapters" id="chapters">
+      <div>처음 한 번</div><div>하루 한 번</div><div>블록마다</div><div>PIECE마다</div>
+    </div>
+  </div>
+  <div class="fade" id="fade"></div>
+<script>
+  window.studio = {
+    caption(when, step, title, body, chapter, titleCard) {
+      document.getElementById('when').textContent = when;
+      document.getElementById('step').textContent = step;
+      document.getElementById('title').innerHTML = title;
+      document.getElementById('body').innerHTML = body;
+      document.getElementById('panel').classList.toggle('title-card', !!titleCard);
+      [...document.querySelectorAll('#chapters div')].forEach((d, i) => {
+        d.className = chapter < 0 ? '' : i < chapter ? 'done' : i === chapter ? 'on' : '';
+      });
+    },
+    tap(x, y, s) { // 페이지 좌표, s: 0~1 크기 (0이면 숨김)
+      const t = document.getElementById('tap');
+      if (!s) { t.style.display = 'none'; return; }
+      const ph = document.querySelector('.phone').getBoundingClientRect();
+      t.style.display = 'block';
+      t.style.left = (x - ph.left) + 'px';
+      t.style.top = (y - ph.top) + 'px';
+      t.style.transform = `scale(${s})`;
+    },
+    fade(a) { document.getElementById('fade').style.opacity = a; },
+  };
+</script>
+</body>
+</html>

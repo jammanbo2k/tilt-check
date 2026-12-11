@@ -1,6 +1,7 @@
 // 센서 허브: 소스 선택, 축 부호 적용, 구독자 분배
-import { V3, scale } from '../math/vec';
+import { V3, scale, norm } from '../math/vec';
 import { DeviceMotionSource, SimulatorSource, SensorSource, requestMotionPermission } from './source';
+import { HeadingTracker } from './heading';
 
 type Sub = (a: V3, t: number) => void;
 
@@ -10,6 +11,10 @@ class SensorHub {
   running = false;
   lastSampleAt = 0;
   last: V3 | null = null;
+  lastGyro: V3 | null = null;
+  g0 = 9.80665;
+  /** 자이로 방향 추적 (센서가 켜져 있는 동안 계속) */
+  readonly heading = new HeadingTracker();
   private subs = new Set<Sub>();
 
   get isSim() {
@@ -28,12 +33,17 @@ class SensorHub {
       if (p === 'denied') throw new Error('센서 권한이 거부되었습니다. 브라우저 설정에서 동작 및 방향 접근을 허용하세요.');
     }
     this.source = this.isSim ? new SimulatorSource() : new DeviceMotionSource();
-    this.source.onSample((a, t) => {
+    this.source.onSample((a, t, w) => {
       const v = this.axisSign === 1 ? a : scale(a, -1);
       this.last = v;
+      this.lastGyro = w;
       this.lastSampleAt = t;
+      const m = norm(v);
+      if (m > 0) this.heading.update([v[0] / m, v[1] / m, v[2] / m], m / this.g0, w, t);
       for (const s of this.subs) s(v, t);
     });
+    // 화면이 꺼지거나 다른 앱으로 가면 방향 추적이 끊긴다
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.heading.breakChain(); });
     await this.source.start();
     this.running = true;
   }
@@ -41,6 +51,13 @@ class SensorHub {
   stop() {
     this.source?.stop();
     this.running = false;
+    this.heading.breakChain();
+  }
+
+  /** 축 부호를 바꾸면 자세 추적을 새로 시작 */
+  setAxisSign(sign: 1 | -1) {
+    if (sign !== this.axisSign) this.heading.breakChain();
+    this.axisSign = sign;
   }
 
   subscribe(fn: Sub): () => void {

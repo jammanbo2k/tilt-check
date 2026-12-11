@@ -1,7 +1,8 @@
 // 판정 결과·수정 가이드 (각도·방향 중심)
 import { h, fmt, toast } from '../dom';
 import { screen, badge, emphasize } from '../layout';
-import { TOWER_TERMS } from './measure';
+import { TOWER_TERMS, HEADING_REASON } from './measure';
+import { verdictOf, VERDICT_LABEL, thetaText } from '../verdict';
 import { app, ageText } from '../state';
 import { getMeasurement, getPiece, piecePath, pathLabel, attachmentsOf, addAttachment } from '../../db/repo';
 import { CODE_LABEL, KIND_LABEL, QUALITY_FLAG_LABEL } from '../../db/types';
@@ -50,13 +51,27 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
   const r = m.result;
   const root = p.root!;
   const heavy = r.codes.includes('REMARK') || r.codes.includes('TRIM');
-  const verdict = h('div', { class: `verdict ${r.pass ? 'pass' : 'fail'}` },
-    h('div', { class: 'v-ico' }, r.pass ? '✔' : '✖'),
+  const v = verdictOf(r);
+  const hd = r.heading;
+  const verdict = h('div', { class: `verdict ${v === 'PASS' ? 'pass' : v === 'UNDET' ? 'undet' : 'fail'}` },
+    h('div', { class: 'v-ico' }, v === 'PASS' ? '✔' : v === 'UNDET' ? '?' : '✖'),
     h('div', null,
-      h('div', { class: 'v-title' }, r.pass ? '합격' : '수정 필요', flags.length ? h('span', { class: 'cond' }, '조건부') : null),
-      h('div', { class: 'v-sub' }, `θ ${fmt(r.thetaDeg, 2)}° / 허용 ${r.tolAngleDeg}°`),
+      h('div', { class: 'v-title' }, VERDICT_LABEL[v], flags.length && v !== 'UNDET' ? h('span', { class: 'cond' }, '조건부') : null),
+      h('div', { class: 'v-sub' }, `θ ${thetaText(r)} / 허용 ${r.tolAngleDeg}°`),
       h('div', { class: 'v-codes' }, r.codes.filter((c) => c === 'UNOBS' || c === 'REMARK' || c === 'TRIM').map((c) => badge(CODE_LABEL[c], c === 'UNOBS' ? 'warn' : 'err')))));
 
+  // 방향(자이로) 상태 — 판정 불가일 때 이유와 할 일
+  const refHref = p.refPieceId ? `#/measure/${p.refPieceId}?return=${p.id}` : '#/ref';
+  const headingCard = v === 'UNDET'
+    ? h('div', { class: 'warnbox strong' },
+      h('b', null, hd && !hd.known ? '방향 추적이 끊겨 판정할 수 없습니다' : '판정 오차 때문에 확정할 수 없습니다'),
+      h('p', null, hd && !hd.known ? `${HEADING_REASON[hd.reason ?? 'LOST'] ?? ''}. 기울기 크기만으로 보면 θ는 ${thetaText(r)} 사이입니다.` : (r.notes[0] ?? '')),
+      hd && !hd.known
+        ? h('a', { class: 'btn primary', href: refHref }, '기준 다시 재고 이 PIECE 측정')
+        : (r.errBoundDeg ?? 0) >= 0.5 * r.tolAngleDeg
+          ? h('a', { class: 'btn primary', href: refHref }, '기준 다시 재기')
+          : null)
+    : null;
   const guideCard = h('div', { class: 'card' });
   let viewer: ReturnType<typeof guideViewer> | null = null;
   onLeave(() => viewer?.destroy());
@@ -78,7 +93,8 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
       ...(r.steps.length === 0 ? [h('p', { class: 'muted' }, '수정량이 아주 작습니다. 휴대폰을 다시 놓고 측정해 보세요.')] : []),
       viewer.el);
   };
-  if (!r.pass) {
+  const canGuide = !r.pass && r.steps.length > 0 && hd?.known !== false;
+  if (canGuide) {
     if (heavy) {
       guideCard.append(h('div', { class: 'stopbox' }, h('div', { class: 'stop-ico' }, '⛔'),
         h('div', null, h('b', null, '수작업 수정 금지 — 담당자 확인'), h('p', null, r.notes.find((n) => n.includes('마킹') || n.includes('트리밍')) ?? ''))),
@@ -92,6 +108,8 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
       h('tr', null, h('th', null, '판 기울이기 / 루트 끝 돌리기'), h('td', null, `${fmt(r.cRootDeg, 3)}° / ${fmt(r.cTwistDeg, 3)}°`)),
       h('tr', null, h('th', null, 'ΔX / ΔY'), h('td', null, `${fmt(r.dXdeg, 3)}° / ${fmt(r.dYdeg, 3)}°`)),
       h('tr', null, h('th', null, '면 기울기 α (기준 / 대상)'), h('td', null, `${fmt(r.alphaRefDeg, 1)}° / ${fmt(r.alphaTgtDeg, 1)}°`)),
+      hd ? h('tr', null, h('th', null, '휴대폰 방향 (자이로)'), h('td', null, hd.known ? `기준 대비 ${fmt(hd.dPsiDeg, 1)}° · 오차 ±${fmt(hd.uncDeg, 1)}°` : '끊김')) : null,
+      r.errBoundDeg !== undefined ? h('tr', null, h('th', null, '방향 때문에 생기는 판정 오차'), h('td', null, `±${fmt(r.errBoundDeg, 3)}°`)) : null,
       h('tr', null, h('th', null, '마킹선 1° 이탈 시 판정 오차'), h('td', null, `≈ ${fmt(r.sens1degDeg, 3)}°`)),
       h('tr', null, h('th', null, '관측성 σmin'), h('td', null, `${fmt(r.sigmaMin, 2)}${r.unobservable ? ' (판정 불가 성분 있음)' : ''}`)),
       r.tipMm !== undefined ? h('tr', null, h('th', null, 'normal 부재 끝단'), h('td', null, `${fmt(r.tipMm, 1)} mm`)) : null),
@@ -99,11 +117,12 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
     flagsEl);
 
   return screen(`${p.pieceNo}  ${pp.block.blockNo}`, back, meta, verdict,
-    r.pass ? null : guideCard,
+    headingCard,
+    canGuide ? guideCard : null,
     info,
     h('div', { class: 'card' }, photos, photoBtn),
     h('div', { class: 'sticky-actions row gap' },
-      !r.pass && !heavy ? h('a', { class: 'btn', href: `#/live/${p.id}` }, '실시간 맞춤') : null,
+      canGuide && !heavy ? h('a', { class: 'btn', href: `#/live/${p.id}` }, '실시간 맞춤') : null,
       !r.pass ? h('a', { class: 'btn', href: `#/measure/${p.id}` }, '다시 측정') : null,
       h('a', { class: 'btn primary', href: '#/target' }, '다음 PIECE')));
 }

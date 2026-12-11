@@ -122,7 +122,7 @@ export function decompose(uRef: V3, uTgt: V3, r: V3, h: V3, sigmaThr = 0.26, max
 
 // ───────────────────────── 판정 ─────────────────────────
 
-export type ResultCode = 'PASS' | 'ADJUST' | 'MANUAL' | 'REMARK' | 'TRIM' | 'UNOBS';
+export type ResultCode = 'PASS' | 'ADJUST' | 'MANUAL' | 'REMARK' | 'TRIM' | 'UNOBS' | 'UNDET';
 
 /**
  * 루트선 정보. 치수(lengthMm 등)는 선택:
@@ -153,6 +153,12 @@ export interface EvalInput {
   terms?: GuideTerms; // 현장 구조 용어 (없으면 일반 용어)
   tolTipMm?: number;
   largeAngleDeg?: number; // 기본 3°
+  /**
+   * 기준·대상 측정 사이 휴대폰 방위 정보 (§16).
+   * known: uRef가 이미 대상과 같은 방위로 맞춰져 있음, uncDeg = 그 방위의 불확실성.
+   * !known: 방위를 모름 → 기울기 크기만으로 범위 판정. 생략 시 방위가 정확히 같다고 본다(구 동작).
+   */
+  heading?: { known: boolean; uncDeg: number };
 }
 
 /** 현장 구조에 맞춘 안내 용어. verbs가 있으면 '…을 0.50° 올리세요/내리세요' 문장 */
@@ -211,6 +217,12 @@ export interface EvalResult {
   equivPosMm?: number;
   codes: ResultCode[];
   pass: boolean;
+  /** 방위 불확실성 때문에 합격도 불합격도 확정할 수 없음 */
+  undetermined?: boolean;
+  headingKnown?: boolean;
+  errBoundDeg?: number; // 방위 불확실성이 만드는 θ 오차 한계
+  thetaLoDeg?: number; // 참 θ 범위
+  thetaHiDeg?: number;
   large: boolean;
   steps: GuideStep[];
   notes: string[];
@@ -246,9 +258,27 @@ export function evaluate(inp: EvalInput): EvalResult {
   const sagShiftMm = has(R.sagittaMm) ? R.sagittaMm * Math.tan(Math.abs(cr)) : undefined;
   const equivPosMm = has(R.radiusMm) ? R.radiusMm * Math.abs(cr) : undefined;
 
-  const pass = thetaDeg <= inp.tolAngleDeg && (tipMm === undefined || inp.tolTipMm === undefined || tipMm <= inp.tolTipMm);
+  // 방위 불확실성 → 참 θ 범위 [lo, hi]
+  const H = inp.heading ?? { known: true, uncDeg: 0 };
+  let thetaLo: number, thetaHi: number, errBound: number;
+  if (H.known) {
+    errBound = alignSensitivityDeg(A.alpha, Math.min(180, H.uncDeg));
+    thetaLo = Math.max(0, thetaDeg - errBound);
+    thetaHi = thetaDeg + errBound;
+  } else {
+    // 방위를 모르면: 두 법선의 연직 기울기 α_r, α_t 만 안다 → θ ∈ [|α_t−α_r|, α_t+α_r]
+    thetaLo = Math.abs(B.alpha - A.alpha);
+    thetaHi = B.alpha + A.alpha;
+    errBound = A.alpha;
+  }
+  const tipOf = (deg: number) => (has(L) ? L * Math.tan(deg * DEG) : undefined);
+  const tipOk = (deg: number) => { const t = tipOf(deg); return t === undefined || inp.tolTipMm === undefined || t <= inp.tolTipMm; };
+  const pass = thetaHi <= inp.tolAngleDeg && tipOk(thetaHi);
+  const surelyFail = thetaLo > inp.tolAngleDeg || !tipOk(thetaLo);
+  const undetermined = !pass && !surelyFail;
   const codes: ResultCode[] = [];
   if (pass) codes.push('PASS');
+  else if (undetermined) codes.push('UNDET');
   else if (dims && markShiftMm !== undefined && gapMm !== undefined) {
     const remark = markShiftMm > (R.tolMarkMm ?? Infinity);
     const trim = gapMm > (R.tolGapMm ?? Infinity);
@@ -266,7 +296,7 @@ export function evaluate(inp: EvalInput): EvalResult {
   const steps: GuideStep[] = [];
   // 허용치의 1/4보다 작은 성분은 안내하지 않음 (현장 혼선 방지)
   const minStep = Math.max(0.01, 0.25 * inp.tolAngleDeg);
-  if (!pass) {
+  if (!pass && H.known) {
     if (Math.abs(dec.cRootDeg) >= minStep) {
       const toProtrude = dec.cRootDeg > 0; // c_r>0 → 판 상단이 +n(돌출 쪽)으로
       const dir = toProtrude ? TM.up : TM.down;
@@ -317,7 +347,15 @@ export function evaluate(inp: EvalInput): EvalResult {
   }
 
   const notes: string[] = [];
-  if (!pass && TM.note) notes.push(TM.note);
+  if (undetermined) {
+    if (!H.known)
+      notes.push(`휴대폰 방향 정보가 없어 기울기 크기만으로 판정했습니다. 실제 θ는 ${fmt(thetaLo, 2)}°~${fmt(thetaHi, 2)}° 사이입니다. 기준을 다시 재고 앱을 켠 채 휴대폰을 들고 오면 바로 판정됩니다.`);
+    else if (errBound >= 0.5 * inp.tolAngleDeg)
+      notes.push(`방향 오차(±${fmt(H.uncDeg, 1)}°)와 블록 기울기(${fmt(A.alpha, 1)}°) 때문에 판정 오차가 ±${fmt(errBound, 2)}°입니다. 기준을 다시 재고 바로 오세요.`);
+    else
+      notes.push(`판정 오차 ±${fmt(errBound, 2)}° 때문에 확정할 수 없습니다. θ를 ${fmt(inp.tolAngleDeg - errBound, 2)}° 이하로 더 맞추면 합격이 확정됩니다.`);
+  }
+  if (!pass && H.known && TM.note) notes.push(TM.note);
   if (large) notes.push('수정각이 3°를 넘습니다. 1차로 대략 맞춘 뒤 재측정하세요 (반복 모드).');
   if (dec.unobservable) {
     const what = dec.unobservable.kind === 'HINGE' ? '경첩(루트선 축) 회전' : dec.unobservable.kind === 'TWIST' ? '비틀기' : '경첩·비틀기 혼합 회전';
@@ -335,6 +373,7 @@ export function evaluate(inp: EvalInput): EvalResult {
     sigmaMin: dec.sigmaMin, unobservable: dec.unobservable,
     plateTopMm, hingeTipMm, twistShiftMm, markShiftMm, gapMm, sagShiftMm, equivPosMm,
     codes, pass, large, steps, notes,
+    undetermined, headingKnown: H.known, errBoundDeg: errBound, thetaLoDeg: thetaLo, thetaHiDeg: thetaHi,
   };
 }
 

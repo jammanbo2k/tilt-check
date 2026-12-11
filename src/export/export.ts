@@ -9,7 +9,7 @@ export const EXPORT_HEADERS = [
   '호선', '블록', 'PIECE', '역할', '기준 PIECE', '측정 종류', '측정 일시', '판정', '분류',
   'θ(°)', 'ΔX(°)', 'ΔY(°)', '끝단 변위(mm)', '경첩 수정(°)', '비틀기 수정(°)', '판 상단 이동(mm)',
   '루트 끝 이동(mm)', '마킹 이탈(mm)', '예상 갭(mm)', '면 기울기 α(°)', '자세 드리프트(°)', '다점 편차(°)',
-  '허용 각도(°)', '허용 끝단(mm)', '품질 플래그', '기기', '장착 프로파일', '보정 일시', '측정자', '가이드', '최신 측정', '측정 ID', '동기화',
+  '허용 각도(°)', '허용 끝단(mm)', '품질 플래그', '기기', '장착 프로파일', '보정 일시', '측정자', '가이드', '최신 측정', '방향', '방향 차이(°)', '방향 오차(°)', '판정 오차(°)', 'θ 하한(°)', 'θ 상한(°)', '측정 ID', '동기화',
 ];
 
 export async function buildRows(scope: ExportScope = {}): Promise<(string | number | null)[][]> {
@@ -41,7 +41,7 @@ export async function buildRows(scope: ExportScope = {}): Promise<(string | numb
     rows.push([
       h.hullNo, b.blockNo, p.pieceNo, p.role === 'REFERENCE' ? '기준' : '대상', ref?.pieceNo ?? '',
       KIND_LABEL[m.kind], fmtDate(m.createdAt),
-      res ? (res.pass ? '합격' : '불합격') : '',
+      res ? (res.pass ? '합격' : res.undetermined ? '판정 불가' : '불합격') : '',
       res ? res.codes.map((c) => CODE_LABEL[c] ?? c).join(', ') : '',
       r2(res?.thetaDeg), r2(res?.dXdeg), r2(res?.dYdeg), r2(res?.tipMm, 1),
       r2(res?.cRootDeg), r2(res?.cTwistDeg), r2(res?.plateTopMm, 1), r2(res?.twistShiftMm, 1),
@@ -49,7 +49,10 @@ export async function buildRows(scope: ExportScope = {}): Promise<(string | numb
       r2(res?.tolAngleDeg), r2(res?.tolTipMm, 1),
       m.qualityFlags.map((f) => QUALITY_FLAG_LABEL[f] ?? f).join(', '),
       D.get(m.deviceId)?.label ?? m.deviceId.slice(0, 8), m.mountProfile, cal ? fmtDate(cal.createdAt) : '',
-      m.inspector, res ? res.steps.map((s) => s.text).join(' / ') : '', latest.get(m.pieceId) === m.id ? 'Y' : '', m.id, m.syncState,
+      m.inspector, res ? res.steps.map((s) => s.text).join(' / ') : '', latest.get(m.pieceId) === m.id ? 'Y' : '',
+      res?.heading ? (res.heading.known ? '자이로' : '끊김') : '', r2(res?.heading?.known ? res.heading.dPsiDeg : undefined, 1),
+      r2(res?.heading?.known ? res.heading.uncDeg : undefined, 1), r2(res?.errBoundDeg), r2(res?.thetaLoDeg), r2(res?.thetaHiDeg),
+      m.id, m.syncState,
     ]);
   }
   return rows;

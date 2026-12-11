@@ -1,0 +1,353 @@
+// 자이로 방향 이어받기 (§16)
+//
+// 가속도계는 중력만 보므로 휴대폰이 연직축 둘레로 돈 각도(방위)를 모른다.
+// 기준 부재와 대상 부재에서 휴대폰 머리 방향이 다르면(타워 브라켓 ② 방향이 PIECE마다 다름)
+// 기준면 기울기 α의 '방향'이 엇갈려 판정 오차 ≈ 2·asin(sin α · sin(Δψ/2)) 가 생긴다.
+//
+// 이 추적기는 자이로(rotationRate)를 적분해 휴대폰 자세를 계속 따라가고,
+// 측정 순간의 방위를 스냅샷으로 남긴다. 두 스냅샷이 같은 연속 구간(chain)에 있으면
+// 방위 차이 Δψ와 그 불확실성 δψ를 알 수 있다.
+//
+//   자세 q : 디바이스→세계 회전 (세계 z = 연직 상방, 방위 원점은 구간 시작 때 임의)
+//   적분   : q ← q ⊗ exp(ω·dt)            (ω: 디바이스 좌표 각속도 rad/s, 바이어스 제거)
+//   기울기 : 가속도 상방 u 쪽으로 수평축 둘레 보정 (방위는 건드리지 않음)
+//   정지   : 1초 창에서 흔들림이 없으면 ω를 0으로 두고(영각속도 갱신) 바이어스를 다시 잡는다
+//   방위   : R = Rz(ψ)·T(u),  T(u) = u를 연직으로 보내는 최소 회전 → ψ
+import { alignSensitivityDeg } from '../math/compare';
+import { V3, M3, DEG, RAD, cross, dot, norm, normalize, sub, add, scale, rotFromTo, transpose, matMul, matVec, rotMat, angleBetweenDeg } from '../math/vec';
+
+export type Quat = [number, number, number, number]; // w, x, y, z
+
+export function qMul(a: Quat, b: Quat): Quat {
+  return [
+    a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+    a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+    a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+    a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+  ];
+}
+export function qFromRotVec(r: V3): Quat {
+  const a = norm(r);
+  if (a < 1e-12) return [1, r[0] / 2, r[1] / 2, r[2] / 2];
+  const s = Math.sin(a / 2) / a;
+  return [Math.cos(a / 2), r[0] * s, r[1] * s, r[2] * s];
+}
+export function qNorm(q: Quat): Quat {
+  const n = Math.hypot(q[0], q[1], q[2], q[3]);
+  return [q[0] / n, q[1] / n, q[2] / n, q[3] / n];
+}
+/** q → 회전행렬 (행 우선, 디바이스 벡터 → 세계 벡터) */
+export function qToMat(q: Quat): M3 {
+  const [w, x, y, z] = q;
+  return [
+    1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+    2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+    2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y),
+  ];
+}
+/** 회전행렬 → 회전벡터 (축·각) */
+export function rotVecOf(R: M3): V3 {
+  const c = Math.max(-1, Math.min(1, (R[0] + R[4] + R[8] - 1) / 2));
+  const a = Math.acos(c);
+  const v: V3 = [R[7] - R[5], R[2] - R[6], R[3] - R[1]];
+  if (a < 1e-9) return scale(v, 0.5);
+  const s = Math.sin(a);
+  if (s < 1e-6) {
+    // 180° 근처: 대각 성분으로 축 복원
+    const x = Math.sqrt(Math.max(0, (R[0] + 1) / 2));
+    const y = Math.sqrt(Math.max(0, (R[4] + 1) / 2)) * (R[1] >= 0 ? 1 : -1);
+    const z = Math.sqrt(Math.max(0, (R[8] + 1) / 2)) * (R[2] >= 0 ? 1 : -1);
+    return scale(normalize([x, y, z]), a);
+  }
+  return scale(v, a / (2 * s));
+}
+
+const Z: V3 = [0, 0, 1];
+export const wrap180 = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
+
+/** 자세 R(디바이스→세계)과 그 자세의 상방 u(디바이스 좌표)로 연직축 둘레 방위 [deg] */
+export function headingOf(R: M3, uUp: V3): number {
+  const T = rotFromTo(uUp, Z);
+  const M = matMul(R, transpose(T));
+  return Math.atan2(M[3], M[0]) * RAD;
+}
+
+export type GyroStatus = 'UNCHECKED' | 'OK' | 'BAD' | 'NONE';
+
+/** 측정 순간의 방위 스냅샷 (기록에 저장) */
+export interface HeadingSnap {
+  chain: string; // 연속 추적 구간 id. 끊기면 바뀐다. '' = 추적 안 됨
+  yawDeg: number; // 방위 (−180~180], 이 구간 안에서만 의미 있음
+  turnDeg: number; // 구간 시작부터 연직축 둘레로 돈 누적각 (부호 있음, 배율 오차 추정용)
+  accDeg: number; // 구간 시작부터 쌓인 불확실성 지표 (시간·회전 경로 항)
+  gyro: GyroStatus;
+  t: number;
+}
+
+/** 방위 불확실성 모델. 현장 '되돌아오기 시험'으로 factor를 맞춘다 */
+export interface HeadingModel {
+  baseDeg: number; // 놓는 순간 잔여 (자세 필터 지연 등)
+  driftDegPerMin: number; // 움직이는 동안 바이어스 잔차
+  stillDriftDegPerMin: number; // 놓여 있는 동안
+  pathPct: number; // 회전 경로 길이에 비례하는 적분 오차 [%]
+  scalePct: number; // 순 방위 변화에 비례하는 배율 오차 [%]
+  factor: number; // 전체 배율 (되돌아오기 시험으로 조정)
+}
+export const DEFAULT_HEADING_MODEL: HeadingModel = {
+  baseDeg: 0.2, driftDegPerMin: 0.3, stillDriftDegPerMin: 0.03, pathPct: 0.02, scalePct: 1.0, factor: 1,
+};
+
+export type HeadingLossReason = 'NO_SNAP' | 'NO_GYRO' | 'GYRO_BAD' | 'LOST';
+export interface HeadingDelta {
+  known: boolean;
+  dPsiDeg: number; // 대상 방위 − 기준 방위
+  uncDeg: number; // δψ (모르면 180)
+  reason?: HeadingLossReason;
+}
+
+/** 두 스냅샷 사이 방위 차이와 불확실성 */
+export function headingDelta(a: HeadingSnap | undefined, b: HeadingSnap | undefined, m: HeadingModel): HeadingDelta {
+  const unknown = (reason: HeadingLossReason): HeadingDelta => ({ known: false, dPsiDeg: 0, uncDeg: 180, reason });
+  if (!a || !b) return unknown('NO_SNAP');
+  if (a.gyro === 'NONE' || b.gyro === 'NONE') return unknown('NO_GYRO');
+  if (a.gyro === 'BAD' || b.gyro === 'BAD') return unknown('GYRO_BAD');
+  if (!a.chain || a.chain !== b.chain) return unknown('LOST');
+  const d = wrap180(b.yawDeg - a.yawDeg);
+  const unc = m.baseDeg + m.factor * (Math.max(0, b.accDeg - a.accDeg) + (m.scalePct / 100) * Math.abs(b.turnDeg - a.turnDeg));
+  if (unc >= 90) return { ...unknown('LOST'), uncDeg: 180 };
+  return { known: true, dPsiDeg: d, uncDeg: unc };
+}
+
+/** 방위 불확실성 δψ와 기준면 기울기 α가 만드는 판정 오차 한계 [deg] */
+export function headingErrorBoundDeg(alphaRefDeg: number, uncDeg: number): number {
+  return alignSensitivityDeg(alphaRefDeg, Math.min(180, uncDeg));
+}
+
+/**
+ * 기준면 측정값을 '대상과 같은 방위로 놓았을 때 읽혔을 값'으로 바꾼다.
+ *   R_x = Rz(ψ_x)·T(u_x),  P = R_tᵀ R_r (기준 판 좌표 → 대상 판 좌표)
+ *   m = P ẑ (대상 판 좌표에서 본 기준면 법선),  S = 최소회전(ẑ→m)
+ *   결과 = Sᵀ u_t  : 기준면 위, 대상과 같은 방위의 가상 휴대폰이 읽는 상방
+ * 두 입력은 같은 판(디바이스, 보정 후) 좌표의 상방 단위벡터.
+ */
+export function yawAlignedRef(uRef: V3, uTgt: V3, dPsiDeg: number): V3 {
+  const Tr = rotFromTo(uRef, Z);
+  const Tt = rotFromTo(uTgt, Z);
+  const P = matMul(transpose(Tt), matMul(rotMat(Z, -dPsiDeg * DEG), Tr));
+  const m = matVec(P, Z);
+  const S = rotFromTo(Z, m);
+  return normalize(matVec(transpose(S), normalize(uTgt)));
+}
+
+export interface UnitGuess { scale: number; sign: 1 | -1 }
+
+/** 자이로 방향 추적기 */
+export class HeadingTracker {
+  // 원시 rotationRate → rad/s 변환 (W3C 규격은 deg/s, 오른손 법칙)
+  unitScale = DEG;
+  sign: 1 | -1 = 1;
+  status: GyroStatus = 'UNCHECKED';
+  model: HeadingModel = { ...DEFAULT_HEADING_MODEL };
+  onUnitDetected: ((g: UnitGuess) => void) | null = null;
+
+  hasGyro = false;
+  still = false;
+  biasKnown = false;
+  bias: V3 = [0, 0, 0];
+  breaks = 0;
+
+  private q: Quat | null = null;
+  private session = Math.random().toString(36).slice(2, 8);
+  private seq = 0;
+  private chain = '';
+  private lastT = 0;
+  private yaw = 0;
+  private turn = 0;
+  private acc = 0;
+  private stillFor = 0;
+  private disagreeFor = 0;
+  private omPrev: V3 | null = null;
+  corrGain = 1;
+  private uPrev: V3 | null = null;
+  private prevQuasi = false;
+  private win: { t: number; w: V3; u: V3 }[] = [];
+  // 단위·부호 판별 회귀 (자세가 바뀌는 준정적 샘플: 가속도 변화 ≈ u × ω dt)
+  private regNum = 0;
+  private regDen = 0;
+  private regRot = 0;
+  unitLocked = false;
+
+  /** 단위·부호를 이미 확인한 기기면 고정 */
+  setUnit(g: UnitGuess, locked: boolean) {
+    if (g.scale !== this.unitScale || g.sign !== this.sign) this.breakChain();
+    this.unitScale = g.scale;
+    this.sign = g.sign;
+    this.unitLocked = locked;
+  }
+
+  breakChain() {
+    if (this.q) this.breaks++;
+    this.q = null;
+    this.chain = '';
+  }
+
+  private init(up: V3, t: number) {
+    const ax = cross(up, Z);
+    const s = norm(ax);
+    const ang = Math.atan2(s, dot(up, Z));
+    this.q = s < 1e-9 ? (dot(up, Z) > 0 ? [1, 0, 0, 0] : [0, 1, 0, 0]) : qFromRotVec(scale(ax, ang / s));
+    this.seq++;
+    this.chain = `${this.session}-${this.seq}`;
+    this.yaw = headingOf(qToMat(this.q), up);
+    this.turn = 0;
+    this.acc = 0;
+    this.win = [];
+    this.stillFor = 0;
+    this.disagreeFor = 0;
+    this.omPrev = null;
+    this.lastT = t;
+  }
+
+  /**
+   * @param up 가속도계 상방 단위벡터 (디바이스 좌표)
+   * @param magRatio |a| / g0
+   * @param w rotationRate 원시값 [x(beta), y(gamma), z(alpha)] 또는 null
+   * @param t ms
+   */
+  update(up: V3, magRatio: number, w: V3 | null, t: number) {
+    if (!w || !w.every((x) => Number.isFinite(x))) {
+      this.hasGyro = false;
+      this.breakChain();
+      this.lastT = t;
+      return;
+    }
+    this.hasGyro = true;
+    const dt = (t - this.lastT) / 1000;
+    this.lastT = t;
+    const quasi = Math.abs(magRatio - 1) < 0.03;
+    if (!this.q || !(dt > 0) || dt > 0.3) {
+      this.init(up, t);
+      this.uPrev = up;
+      this.prevQuasi = quasi;
+      return;
+    }
+
+    if (!this.unitLocked) {
+      this.regress(up, w, dt, quasi, t);
+      if (!this.q) { this.init(up, t); this.uPrev = up; this.prevQuasi = quasi; return; }
+    }
+
+    const wr = scale(w, this.unitScale * this.sign);
+    // 정지 판정 (1초 창)
+    this.win.push({ t, w: wr, u: up });
+    while (this.win.length > 2 && this.win[0].t < t - 1000) this.win.shift();
+    const span = (t - this.win[0].t) / 1000;
+    let mw: V3 = [0, 0, 0];
+    let mu: V3 = [0, 0, 0];
+    for (const x of this.win) { mw = add(mw, x.w); mu = add(mu, x.u); }
+    mw = scale(mw, 1 / this.win.length);
+    mu = normalize(mu);
+    let dev = 0;
+    let tilt = 0;
+    for (const x of this.win) { dev = Math.max(dev, norm(sub(x.w, mw))); tilt = Math.max(tilt, angleBetweenDeg(x.u, mu)); }
+    this.still = span >= 0.8 && quasi && dev < 0.6 * DEG && norm(mw) < 1.5 * DEG && tilt < 0.5;
+    if (this.still) {
+      // 처음 잡을 때는 창 평균 그대로, 이후에는 1초 시정수로 따라감
+      this.bias = this.biasKnown ? add(this.bias, scale(sub(mw, this.bias), Math.min(1, dt / 1))) : mw;
+      this.stillFor += dt;
+      this.biasKnown = true;
+    } else this.stillFor = 0;
+    const om: V3 = this.still ? [0, 0, 0] : sub(wr, this.bias);
+
+    // 적분: 사다리꼴 + 2표본 원추(coning) 보정  φ = (ω₀+ω₁)/2·dt + (ω₀×ω₁)·dt²/12
+    const o0 = this.omPrev ?? om;
+    const phi = add(scale(add(o0, om), dt / 2), scale(cross(o0, om), (dt * dt) / 12));
+    this.omPrev = om;
+    let q = qMul(this.q, qFromRotVec(phi));
+    if (quasi) {
+      const R0 = qToMat(q);
+      const uPred: V3 = [R0[6], R0[7], R0[8]];
+      const e = cross(up, uPred); // u_pred 를 u 쪽으로 (수평축 → 방위 불변)
+      q = qMul(q, qFromRotVec(scale(e, (this.still ? 3 : 0.8) * this.corrGain * dt)));
+    }
+    this.q = qNorm(q);
+    const R = qToMat(this.q);
+    const uP: V3 = [R[6], R[7], R[8]];
+    // 자세 필터가 가속도와 1초 넘게 20° 이상 어긋나면 추적이 깨진 것 → 새 구간
+    this.disagreeFor = quasi && angleBetweenDeg(up, uP) > 20 ? this.disagreeFor + dt : 0;
+    if (this.disagreeFor > 1) {
+      this.breaks++;
+      this.init(up, t);
+      this.uPrev = up;
+      return;
+    }
+    const yaw = headingOf(R, uP);
+    // 누적 회전: 세계 연직 성분 (특이점 없음, 배율 오차 추정용)
+    this.turn += matVec(R, phi)[2] * RAD;
+    this.yaw = yaw;
+    const m = this.model;
+    const drift = this.still ? m.stillDriftDegPerMin : this.biasKnown ? m.driftDegPerMin : 3 * m.driftDegPerMin;
+    this.acc += (m.pathPct / 100) * norm(phi) * RAD + (drift * dt) / 60;
+    this.uPrev = up;
+    this.prevQuasi = quasi;
+  }
+
+  /**
+   * 준정적(|a|≈g)인 두 시점 사이(0.1~0.5초)의 가속도 상방 변화와, 그 사이 자이로가 예측한 변화를 비교.
+   * 예측은 규격(deg/s, 오른손) 가정: du ≈ Σ u × (w·DEG) dt → 기울기 k = 실제/예측
+   *   k≈+1 규격, k≈−1 부호 반전, k≈+57 rad/s 보고, k≈−57 둘 다
+   */
+  private segU: V3 | null = null;
+  private segT = 0;
+  private segP: V3 = [0, 0, 0];
+  private regress(up: V3, w: V3, dt: number, quasi: boolean, t: number) {
+    if (this.segU) this.segP = add(this.segP, scale(cross(this.uPrev ?? up, scale(w, DEG)), dt));
+    if (!quasi) return;
+    const el = t - this.segT;
+    if (!this.segU || el > 500) { this.segU = up; this.segT = t; this.segP = [0, 0, 0]; return; }
+    if (el < 100) return;
+    const du = sub(up, this.segU);
+    const p = this.segP;
+    this.segU = up; this.segT = t; this.segP = [0, 0, 0];
+    const dn = norm(du);
+    if (dn < 0.0175) return; // 1° 미만 변화는 잡음과 구분 안 됨
+    this.regNum += dot(du, p);
+    this.regDen += dot(p, p);
+    this.regRot += dn;
+    if (this.regRot < 1.2) return; // 자세 변화 약 70° 이상 모이면 판정
+    const k = this.regNum / this.regDen;
+    const a = Math.abs(k);
+    const sign: 1 | -1 = k >= 0 ? 1 : -1;
+    let g: UnitGuess | null = null;
+    if (a > 0.6 && a < 1.6) g = { scale: DEG, sign };
+    else if (a > 35 && a < 90) g = { scale: 1, sign };
+    if (g) {
+      this.unitLocked = true;
+      if (g.scale !== this.unitScale || g.sign !== this.sign) {
+        this.unitScale = g.scale;
+        this.sign = g.sign;
+        this.breakChain();
+      }
+      this.onUnitDetected?.(g);
+    } else if (this.regRot > 12) {
+      // 많이 움직였는데도 맞는 후보가 없음 → 자이로 값을 믿을 수 없음
+      this.status = 'BAD';
+      this.unitLocked = true;
+    }
+  }
+
+  get unitGuessK(): number { return this.regDen ? this.regNum / this.regDen : NaN; }
+
+  snapshot(): HeadingSnap {
+    return {
+      chain: this.q ? this.chain : '',
+      yawDeg: this.yaw,
+      turnDeg: this.turn,
+      accDeg: this.acc,
+      gyro: this.hasGyro ? this.status : 'NONE',
+      t: this.lastT,
+    };
+  }
+
+  get tracking() { return !!this.q && this.hasGyro && this.status !== 'BAD'; }
+}

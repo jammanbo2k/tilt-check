@@ -5,13 +5,17 @@ import { app, calStatus, ageText } from '../state';
 import { captureWidget } from '../capture';
 import { getPiece, piecePath, pathLabel, latestRef, measurementsOf, addMeasurement, getCalibration } from '../../db/repo';
 import { MeasPoint, MeasurementKind, KIND_LABEL, StoredResult, Piece, Measurement, CODE_LABEL } from '../../db/types';
-import { deviceToPiece } from '../../math/frames';
+import { deviceToPiece, pieceToDevice } from '../../math/frames';
+import { HeadingSnap, headingDelta, yawAlignedRef, HeadingDelta } from '../../sensor/heading';
 import { averagePoints, evaluate, pieceAngles, alignSensitivityDeg, GuideTerms } from '../../math/compare';
 import { referenceGuideSVG, targetGuideSVG } from '../../viz/guides';
 import { ALIGN_LABEL } from '../../math/frames';
 import { angleBetweenDeg, V3 } from '../../math/vec';
 import { applyCalibration } from '../../math/calibration';
 import { go, onLeave } from '../router';
+import { thetaText } from '../verdict';
+import { linkLine } from '../headingStatus';
+export { thetaText };
 import { sensors } from '../../sensor/hub';
 import { SampleWindow } from '../../sensor/filter';
 
@@ -35,15 +39,35 @@ export function memberGuide(role: 'REFERENCE' | 'TARGET', align: Piece['alignCod
         : [h('b', null, '① 수평판의 바깥쪽 칸에 올려놓으세요'), h('span', null, '외판 반대쪽 칸, ② 수직판 옆에 놓고 ', h('span', { class: 'touch' }, `${edge}(빨간 변)`), '을 ③ 브라켓에 붙인 뒤 손을 떼세요.')]));
 }
 
-export function evaluateFor(p: Piece, ref: Measurement, uPiece: V3): StoredResult {
+/**
+ * 기준과 대상 비교 (§16 방향 이어받기).
+ * 두 측정이 같은 자이로 추적 구간이면 기준값을 대상과 같은 방위로 돌려 비교하고,
+ * 아니면 기울기 크기만으로 범위 판정한다.
+ */
+export function evaluateFor(p: Piece, ref: Measurement, uPiece: V3, snap?: HeadingSnap): StoredResult {
   const tolA = p.toleranceAngleDeg ?? app.settings.tolAngleDeg;
   const tolT = p.normalMemberLengthMm ? p.toleranceTipMm ?? app.settings.tolTipMm : undefined;
+  const hd: HeadingDelta = headingDelta(ref.heading, snap, app.settings.headingModel);
+  let uRef = ref.uPiece;
+  if (hd.known) {
+    const uRefDev = pieceToDevice(ref.uPiece, ref.alignCode);
+    const uTgtDev = pieceToDevice(uPiece, p.alignCode);
+    uRef = deviceToPiece(yawAlignedRef(uRefDev, uTgtDev, hd.dPsiDeg), p.alignCode);
+  }
   const e = evaluate({
-    uRef: ref.uPiece, uTgt: uPiece, tolAngleDeg: tolA, root: p.root!, sigmaThr: app.settings.sigmaThr,
+    uRef, uTgt: uPiece, tolAngleDeg: tolA, root: p.root!, sigmaThr: app.settings.sigmaThr,
     normalLengthMm: p.normalMemberLengthMm, tolTipMm: tolT, terms: TOWER_TERMS,
+    heading: { known: hd.known, uncDeg: hd.uncDeg },
   });
-  return { ...e, tolAngleDeg: tolA, tolTipMm: tolT };
+  return { ...e, tolAngleDeg: tolA, tolTipMm: tolT, heading: hd };
 }
+
+export const HEADING_REASON: Record<string, string> = {
+  NO_SNAP: '이전 버전으로 잰 기준이라 방향 기록이 없습니다',
+  NO_GYRO: '이 휴대폰(브라우저)에서 자이로 값을 받을 수 없습니다',
+  GYRO_BAD: '자이로 확인에 실패했습니다 (진단 참고)',
+  LOST: '기준을 잰 뒤 화면이 꺼졌거나 앱이 닫혀 방향 추적이 끊겼습니다',
+};
 
 export async function measureScreen(params: Record<string, string>, q: URLSearchParams): Promise<HTMLElement> {
   if (!app.device) { setTimeout(() => go('#/setup')); return screen('측정', '#/', h('p', null, '초기 설정으로 이동합니다…')); }
@@ -99,6 +123,8 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
       }
       flags.push('DEVICE_MISMATCH');
     }
+    // 기준 이후 방향 연결 상태 (끊겼으면 재기 전에 알림)
+    notes.push(linkLine(ref));
     if (ref.alphaDeg > s.alphaWarnDeg) {
       flags.push('ALPHA_WARN');
       notes.push(h('div', { class: 'warnbox strong' }, h('b', null, `급경사면 (α ${fmt(ref.alphaDeg, 0)}°)`),
@@ -128,10 +154,13 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
       if (points.length > 1 && spreadDeg > s.multiPointSpreadDeg) f.push('FACE_DISTORTION');
       let result: StoredResult | undefined;
       let driftDeg: number | undefined;
+      const snap = points[0].heading;
+      if (snap && snap.gyro === 'UNCHECKED') f.push('GYRO_UNCHECKED');
       if (ref) {
-        result = evaluateFor(p, ref, uPiece);
+        result = evaluateFor(p, ref, uPiece, snap);
         if (result.large) f.push('LARGE_ANGLE');
         if (result.unobservable) f.push('UNOBS');
+        if (result.heading && !result.heading.known) f.push('HEADING_LOST');
       } else {
         const prev = await latestRef(p.id);
         if (prev) {
@@ -143,13 +172,14 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
         pieceId: p.id, kind, refMeasurementId: ref?.id, points, uPiece, alphaDeg: pa.alpha,
         spreadDeg: points.length > 1 ? spreadDeg : undefined,
         deviceId: app.device!.id, calibrationId: app.cal?.id, mountProfile: s.mountProfile, alignCode: p.alignCode,
-        result, driftDeg, qualityFlags: f, checklist: {}, inspector: s.inspector,
+        heading: snap, result, driftDeg, qualityFlags: f, checklist: {}, inspector: s.inspector,
       });
       if (isRef) {
         if (driftDeg !== undefined && driftDeg > s.driftThrDeg) toast(`블록 자세가 ${fmt(driftDeg, 3)}° 바뀌었습니다. 이후 판정은 새 기준으로 합니다.`, 'warn', 6000);
+        else if (snap?.chain) toast('기준을 저장했습니다. 앱을 켠 채로 대상까지 들고 가세요.', 'ok', 4000);
         else toast('기준을 저장했습니다.', 'ok');
         const ret = q.get('return');
-        go(ret ? `#/measure/${ret}` : '#/target');
+        go(ret ? (ret.startsWith('live:') ? `#/live/${ret.slice(5)}` : `#/measure/${ret}`) : '#/target');
       } else go(`#/result/${m.id}`);
     } catch (e: any) {
       toast(String(e?.message ?? e), 'err');
@@ -218,9 +248,19 @@ export async function liveScreen(params: Record<string, string>): Promise<HTMLEl
       const st = win.stats();
       if (!st.mean || st.n < 10) return;
       const u = deviceToPiece(applyCalibration(st.mean, app.cal), p.alignCode);
-      const r = evaluateFor(p, ref, u);
+      const r = evaluateFor(p, ref, u, sensors.heading.snapshot());
       const moving = st.stdDeg > s.motionThrDeg;
-      sub.textContent = `θ ${fmt(r.thetaDeg, 2)}° (허용 ${r.tolAngleDeg}°)${moving ? ' · 움직이는 중' : ''}`;
+      sub.textContent = `θ ${thetaText(r)} (허용 ${r.tolAngleDeg}°)${moving ? ' · 움직이는 중' : ''}`;
+      if (r.heading && !r.heading.known) {
+        panel.className = 'live-panel undet';
+        inSince = null;
+        announced = false;
+        big.textContent = '판정 불가';
+        dir.textContent = '방향 추적이 끊겼습니다';
+        stepsEl.replaceChildren(h('div', { class: 'live-step' }, HEADING_REASON[r.heading.reason ?? 'LOST'] ?? ''));
+        codes.replaceChildren(h('a', { class: 'btn small', href: `#/measure/${p.refPieceId}?return=live:${p.id}` }, '기준 다시 재기'));
+        return;
+      }
       if (r.pass) {
         panel.className = 'live-panel ok';
         inSince ??= t;
@@ -236,6 +276,14 @@ export async function liveScreen(params: Record<string, string>): Promise<HTMLEl
       }
       inSince = null;
       announced = false;
+      if (r.undetermined && !r.steps.length) {
+        panel.className = 'live-panel undet';
+        big.textContent = `${fmt(Math.max(0, r.tolAngleDeg - (r.errBoundDeg ?? 0)), 2)}° 이하로`;
+        dir.textContent = '조금 더 맞추면 합격이 확정됩니다';
+        stepsEl.replaceChildren();
+        codes.replaceChildren();
+        return;
+      }
       const hinge = r.steps.find((x) => x.kind === 'HINGE');
       const twist = r.steps.find((x) => x.kind === 'TWIST');
       const active = hinge && Math.abs(r.cRootDeg) > r.tolAngleDeg * 0.5 ? hinge : twist ?? hinge;

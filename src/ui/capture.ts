@@ -56,7 +56,7 @@ export function captureWidget(o: CaptureOpts) {
     if (!st.mean || captured) return;
     captured = true;
     const corr = o.useCal === false ? st.mean : applyCalibration(st.mean, app.cal);
-    const pt: MeasPoint = { uRaw: st.mean, uCorr: corr, samples: st.n, stdDeg: st.stdDeg, semDeg: st.semDeg, durationS: (performance.now() - startedAt) / 1000 };
+    const pt: MeasPoint = { uRaw: st.mean, uCorr: corr, samples: st.n, stdDeg: st.stdDeg, semDeg: st.semDeg, durationS: (performance.now() - startedAt) / 1000, heading: sensors.heading.snapshot() };
     beep('ok', s.sound);
     vibrate([60, 40, 60]);
     btn.disabled = true;

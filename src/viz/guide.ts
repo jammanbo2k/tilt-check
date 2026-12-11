@@ -345,7 +345,7 @@ export function guideViewer(p: GuideParams, opts: { initialStage?: Stage } = {})
   const legend = h('div', { class: 'legend' },
     h('span', { class: 'lg plate' }, '현재→이동'), h('span', { class: 'lg ghost' }, '목표(평행)'), h('span', { class: 'lg orig' }, '현재 위치'), h('span', { class: 'lg arrow' }, '움직일 방향'));
   const wrap = h('div', { class: 'guide-viewer' },
-    h('div', { class: 'segbar' }, mkStage('HINGE', '1 기울이기', hasHinge), mkStage('TWIST', `${hasHinge ? 2 : 1} 루트 끝`, hasTwist), mkStage('ALL', '전체', true)),
+    h('div', { class: 'segbar' }, mkStage('HINGE', `1 ${p.terms?.hingeShort ?? '기울이기'}`, hasHinge), mkStage('TWIST', `${hasHinge ? 2 : 1} ${p.terms?.twistShort ?? '루트 끝'}`, hasTwist), mkStage('ALL', '전체', true)),
     h('div', { class: 'stage-wrap' }, canvas, fb, badge),
     legend,
     h('div', { class: 'row gap' }, playBtn, resetBtn, modeBtn),
