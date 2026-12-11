@@ -2,19 +2,25 @@
 //  1) 측정 불가 휴대폰 케이스   2) 기준 부재   3) 측정 부재
 // 애니메이션 정의는 styles.css 의 .g-* 클래스. prefers-reduced-motion 이면 최종 상태로 정지.
 import type { AlignCode } from '../math/frames';
+import type { RootEdge } from '../math/compare';
+import { towerPlacement, placementText, TowerPlacement, PHONE_HALF_W, PHONE_HALF_L } from './tower';
 
 type P3 = [number, number, number];
 type P2 = [number, number];
 
 const C30 = Math.cos(Math.PI / 6);
 
-/** 등각 SVG 빌더: +x 오른쪽 아래, +y 왼쪽 아래, +z 위 (보는 사람 쪽 = +x,+y) */
+/**
+ * 등각 SVG 빌더: +x 오른쪽 아래, +y 왼쪽 아래, +z 위 (보는 사람 쪽 = +x,+y).
+ * 주의: 이렇게 그린 (x, y, z)는 왼손 좌표다 (x × y = −z). 실물(오른손)을 그대로 넣으면 좌우가 뒤집혀 보이므로
+ * 실물 좌표를 넣을 때는 한 축을 뒤집거나 mirror(화면 좌우 반전)를 켠다.
+ */
 class Iso {
   parts: string[] = [];
   private b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-  constructor(private s = 0.5) {}
+  constructor(private s = 0.5, readonly mirror = false) {}
   p(q: P3): P2 {
-    const X = (q[0] - q[1]) * C30 * this.s;
+    const X = (this.mirror ? -1 : 1) * (q[0] - q[1]) * C30 * this.s;
     const Y = (q[0] + q[1]) * 0.5 * this.s - q[2] * this.s;
     this.grow(X, Y);
     return [X, Y];
@@ -30,7 +36,9 @@ class Iso {
   }
   raw(s: string) { this.parts.push(s); }
   /** 지시선 + 라벨 (2D 오프셋) */
-  label(at: P3, text: string, dx: number, dy: number, cls = 'g-lbl', anchor: 'start' | 'end' | 'middle' = dx >= 0 ? 'start' : 'end') {
+  label(at: P3, text: string, dx: number, dy: number, cls = 'g-lbl', anchor?: 'start' | 'end' | 'middle') {
+    if (this.mirror) dx = -dx;
+    anchor = anchor ?? (dx >= 0 ? 'start' : 'end');
     const [x, y] = this.p(at);
     const tx = x + dx, ty = y + dy;
     const w = text.length * 17;
@@ -55,16 +63,17 @@ function box(g: Iso, x0: number, x1: number, y0: number, y1: number, z0: number,
 /** 수평면 위에 놓인 휴대폰 (정렬 변이 dir 방향의 벽에 밀착) */
 function phoneOnFace(g: Iso, wall: { x: number; y: number }, dir: P2, z: number, align: AlignCode, gap = 4) {
   // dir: 휴대폰 → 벽(normal 부재) 방향 단위벡터 (xy)
-  const rot = (v: P2): P2 => [-v[1], v[0]]; // z축 반시계 90°
+  // 등각 좌표는 왼손계라 실물의 '머리 → 오른쪽' 관계(시계 90°)가 여기서는 xDev = rot+90(yDev) 로 그려진다
+  const rotM = (v: P2): P2 => [v[1], -v[0]]; // rot−90
   const neg = (v: P2): P2 => [-v[0], -v[1]];
   let yDev: P2;
   switch (align) {
     case 'TOP': yDev = dir; break;
     case 'BOTTOM': yDev = neg(dir); break;
-    case 'RIGHT': yDev = rot(dir); break; // x_dev = dir
-    case 'LEFT': yDev = rot(neg(dir)); break; // x_dev = -dir
+    case 'RIGHT': yDev = rotM(dir); break; // x_dev = dir
+    case 'LEFT': yDev = rotM(neg(dir)); break; // x_dev = -dir
   }
-  const xDev: P2 = [yDev[1], -yDev[0]];
+  const xDev: P2 = [-yDev[1], yDev[0]];
   const W = 36, L = 76, T = 8;
   const along = Math.abs(yDev[0] * dir[0] + yDev[1] * dir[1]) * L + Math.abs(xDev[0] * dir[0] + xDev[1] * dir[1]) * W;
   const c: P2 = [wall.x - dir[0] * (along + gap), wall.y - dir[1] * (along + gap)];
@@ -98,6 +107,7 @@ function phoneOnFace(g: Iso, wall: { x: number; y: number }, dir: P2, z: number,
 }
 
 function okBadge(g: Iso, at: P3, dx: number, dy: number) {
+  if (g.mirror) dx = -dx;
   const [x, y] = g.p(at);
   g.raw(`<g class="g-ok" transform="translate(${(x + dx).toFixed(1)} ${(y + dy).toFixed(1)})"><g class="g-pop"><circle r="15"/><path d="M-7 0 L-2 5 L7 -5"/></g></g>`);
 }
@@ -137,10 +147,48 @@ export function referenceGuideSVG(align: AlignCode = 'TOP'): string {
  *  ③ 브라켓: 외판과 나란한 삼각판. 수평판 가운데(외판에서 200)에서 ②와 십자로 교차
  * 휴대폰은 외판 반대쪽 칸에 놓고, 정렬 변을 ③ 브라켓에 붙인다.
  */
-export function targetGuideSVG(align: AlignCode = 'TOP'): string {
-  const g = new Iso(0.62);
+/** 실물 평면 배치(타워 좌표)대로 휴대폰을 그림. M: 실물 (a, b, z) → 등각 좌표 */
+function phoneAtPlan(g: Iso, M: (a: number, b: number, z: number) => P3, pl: TowerPlacement, z: number): P3 {
+  const W = PHONE_HALF_W, L = PHONE_HALF_L, T = 8;
+  const at = (s1: number, t1: number, zz: number): P3 => M(pl.c[0] + pl.u[0] * s1 + pl.v[0] * t1, pl.c[1] + pl.u[1] * s1 + pl.v[1] * t1, zz);
+  const corners: [number, number][] = [[-W, -L], [W, -L], [W, L], [-W, L]];
+  const C = at(0, 0, z);
+  g.raw('<g class="g-drop">');
+  for (let i = 0; i < 4; i++) {
+    const [a1, b1] = corners[i], [a2, b2] = corners[(i + 1) % 4];
+    const m = at((a1 + a2) / 2, (b1 + b2) / 2, z);
+    if (m[0] - C[0] + (m[1] - C[1]) > 0) g.poly([at(a1, b1, z), at(a2, b2, z), at(a2, b2, z + T), at(a1, b1, z + T)], 'g-phone-side');
+  }
+  g.poly(corners.map(([a1, b1]) => at(a1, b1, z + T)), 'g-phone');
+  g.poly([at(-W + 5, -L + 9, z + T), at(W - 5, -L + 9, z + T), at(W - 5, L - 13, z + T), at(-W + 5, L - 13, z + T)], 'g-screen');
+  g.poly([at(-5, L - 7, z + T), at(5, L - 7, z + T), at(5, L - 4, z + T), at(-5, L - 4, z + T)], 'g-cam');
+  // 머리 표시 (노란 삼각형)
+  g.poly([at(-9, L - 30, z + T), at(9, L - 30, z + T), at(0, L - 16, z + T)], 'g-head');
+  // 밀착 변 (빨간색): 닿는 부재 쪽
+  let best = -Infinity, bi = 0;
+  for (let i = 0; i < 4; i++) {
+    const [a1, b1] = corners[i], [a2, b2] = corners[(i + 1) % 4];
+    const ma = (a1 + a2) / 2, mb = (b1 + b2) / 2;
+    const d = (pl.u[0] * ma + pl.v[0] * mb) * pl.touch[0] + (pl.u[1] * ma + pl.v[1] * mb) * pl.touch[1];
+    if (d > best) { best = d; bi = i; }
+  }
+  const [a1, b1] = corners[bi], [a2, b2] = corners[(bi + 1) % 4];
+  g.path([at(a1, b1, z + T), at(a2, b2, z + T)], 'g-touch');
+  g.raw('</g>');
+  return at(0, 0, z + T);
+}
+
+/**
+ * 측정 부재: 타워 브라켓. 휴대폰 위치·방향·밀착 변은 회사 표준 정렬과 루트변으로 계산 (§17).
+ * 실물 좌표 (a = +r, b = 바깥쪽) → 등각: 휴대폰이 −r 쪽이면 x = xc − a (왼손계 보정),
+ * +r 쪽이면 x = xc + a 로 그리고 화면을 좌우 반전 — 어느 쪽이든 휴대폰이 ② 앞쪽에 보인다.
+ */
+export function targetGuideSVG(align: AlignCode = 'TOP', edge: RootEdge = 'Y+'): string {
+  const pl = towerPlacement(align, edge);
+  const g = new Iso(0.62, pl.side > 0);
   const T = 10, S = 400, zP = 120;
   const x0 = 60, xc = x0 + S / 2, y0 = 60, y3 = y0 + S / 2;
+  const M = (a: number, b: number, z: number): P3 => [g.mirror ? xc + a : xc - a, y0 + b, z];
   const k = 0.0011;
   const ys = (x: number) => y0 - k * (x - xc) * (x - xc); // 외판 (뒤쪽 곡면 벽)
   // 외판
@@ -171,16 +219,16 @@ export function targetGuideSVG(align: AlignCode = 'TOP'): string {
   g.poly([[x0 + 8, y3, zP], [x0 + S - 8, y3, zP], [xc, y3, zP + H3]], 'g-steel f-y');
   // ② 앞쪽 부분
   g.poly([[xc, y3, zP], [xc, foot2, zP], [xc, y3, z2(y3)]], 'g-frame f-x');
-  // 휴대폰: 외판 반대쪽 칸, 정렬 변을 ③ 브라켓에
-  const c = phoneOnFace(g, { x: xc + 66, y: y3 + T / 2 }, [0, -1], zP, align);
+  // 휴대폰
+  const c = phoneAtPlan(g, M, pl, zP);
   okBadge(g, c, 52, -36);
   g.label([xc, y0 + 40, zP + H2 - 60], '② 수직판', -40, -26);
   g.label([xc - 90, y3, zP + 70], '③ 브라켓', -54, -40);
-  g.label([x0 + S - 40, y0 + S - 40, zP], '① 수평판', 50, 46, 'g-lbl g-lbl-hl');
+  g.label([x0 + S - 30, y0 + S - 20, zP], '① 수평판', 50, 46, 'g-lbl g-lbl-hl');
   g.label([x0 + S - 50, ys(x0 + S - 50), zP], '루트 (외판 접합)', 40, 60, 'g-lbl g-lbl-root');
   g.label([x0 - 40, ys(x0 - 40), zP + 420], '외판', -10, -10);
   g.label([xc, y0 + 10, zP + 12], '스캘럽', 70, -30, 'g-lbl g-lbl-sub');
-  return g.svg('g-tgt', '측정 부재: 타워 브라켓의 ① 수평판, 외판 반대쪽 칸에 휴대폰을 올려놓고 윗변을 ③ 브라켓에 붙입니다');
+  return g.svg('g-tgt', `측정 부재: 타워 브라켓의 ① 수평판. ${placementText(pl).short}`);
 }
 
 // ───────────────── 1) 휴대폰 케이스 ─────────────────

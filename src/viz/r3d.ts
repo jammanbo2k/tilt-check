@@ -131,7 +131,10 @@ export function render(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera,
   ds.sort((p, q) => q.z - p.z);
   for (const d of ds) d.draw();
 
-  // 라벨은 항상 위에
+  // 라벨은 항상 위에. 먼저 놓인 라벨과 겹치면 아래(안 되면 위)로 비켜 놓는다
+  const placed: { x: number; y: number; w: number; h: number }[] = [];
+  const hits = (x: number, y: number, tw: number, size: number) =>
+    placed.some((r) => x - 4 < r.x + r.w && x + tw + 4 > r.x && y - size + 1 < r.y + r.h && y + 7 > r.y);
   for (const l of scene.labels) {
     const p = pr(l.p);
     const size = l.size ?? 14;
@@ -139,10 +142,22 @@ export function render(ctx: CanvasRenderingContext2D, scene: Scene, cam: Camera,
     const tw = ctx.measureText(l.text).width;
     const [ox, oy] = l.offset ?? [0, 0];
     let x = p.x + ox;
-    const y = p.y + oy;
+    let y = p.y + oy;
     if (l.anchor === 'center') x -= tw / 2;
     else if (l.anchor === 'right') x -= tw;
     x = Math.max(4, Math.min(w - tw - 6, x)); // 화면 밖으로 잘리지 않게
+    y = Math.max(size + 4, Math.min(h - 8, y));
+    if (hits(x, y, tw, size)) {
+      const step = size + 9;
+      let best = y;
+      for (let k = 1; k <= 8; k++) {
+        const down = y + k * step, up = y - k * step;
+        if (down < h - 8 && !hits(x, down, tw, size)) { best = down; break; }
+        if (up > size + 4 && !hits(x, up, tw, size)) { best = up; break; }
+      }
+      y = best;
+    }
+    placed.push({ x: x - 4, y: y - size + 1, w: tw + 8, h: size + 6 });
     if (l.bg !== 'none') {
       ctx.fillStyle = l.bg ?? 'rgba(255,255,255,0.88)';
       roundRect(ctx, x - 4, y - size + 1, tw + 8, size + 6, 4);

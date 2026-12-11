@@ -4,6 +4,7 @@ import { screen, tabScreen, sensorGate } from '../layout';
 import { app, loadState, configureHeading } from '../state';
 import { HeadingSnap, headingDelta, headingErrorBoundDeg, wrap180, DEFAULT_HEADING_MODEL } from '../../sensor/heading';
 import { pocketButton } from '../pocket';
+import { towerPlanSVG, towerPlacement, placementText, MEMBER_NAME } from '../../viz/tower';
 import { saveSettings, saveDevice, listHulls, listBlocks, invalidateSettings } from '../../db/repo';
 import { clearAll } from '../../db/idb';
 import { Settings } from '../../db/types';
@@ -45,6 +46,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
   const profNew = h('input', { placeholder: '새 프로파일 이름' }) as HTMLInputElement;
   const auto = h('input', { type: 'checkbox', checked: s.autoCapture }) as HTMLInputElement;
   const sound = h('input', { type: 'checkbox', checked: s.sound }) as HTMLInputElement;
+  const autoPk = h('input', { type: 'checkbox', checked: s.autoPocket }) as HTMLInputElement;
   const rx = (k: 'hullRegex' | 'blockRegex' | 'pieceRegex') => { const i = h('input', { value: s[k], placeholder: '비우면 자유 입력' }) as HTMLInputElement; i.dataset.key = k; return i; };
   const rxEls = [rx('hullRegex'), rx('blockRegex'), rx('pieceRegex')];
   const url = h('input', { value: s.syncUrl, placeholder: 'https://서버주소  (개발용: mock:)' }) as HTMLInputElement;
@@ -57,8 +59,10 @@ export async function settingsScreen(): Promise<HTMLElement> {
   const stdText = h('p', { class: 'hint' });
   const updStd = () => {
     const lb = autoRootLabels(stdAlign, stdEdge);
-    stdPrev.innerHTML = rootPicto(stdEdge, { align: stdAlign, labelPlus: lb.labelPlus, labelMinus: lb.labelMinus, size: 220 });
-    stdText.textContent = `${ALIGN_LABEL[stdAlign]}을 normal 부재에 밀착 · 루트 끝 이름: ${lb.labelMinus} / ${lb.labelPlus} (자동)`;
+    // 타워 브라켓 평면도: 이 표준이면 휴대폰을 어디에 어떤 방향으로 놓는지 (§17)
+    stdPrev.innerHTML = towerPlanSVG(stdAlign, stdEdge, lb, { size: 240 });
+    const pl = towerPlacement(stdAlign, stdEdge);
+    stdText.textContent = `타워 브라켓: ${placementText(pl, lb).short} · ${ALIGN_LABEL[stdAlign]}(빨간 변)을 ${MEMBER_NAME[pl.member]}에 밀착 · 루트 끝 이름: ${lb.labelMinus} / ${lb.labelPlus} (자동)`;
   };
   const alignBtns = ALIGN_CODES.map((c) => h('button', { class: `seg ${c === stdAlign ? 'on' : ''}`, onclick: () => { stdAlign = c; alignBtns.forEach((b, i) => b.classList.toggle('on', ALIGN_CODES[i] === c)); updStd(); } }, ALIGN_LABEL[c].replace('휴대폰 ', '')));
   const EDGES: [RootEdge, string][] = [['Y+', '부재 너머 변'], ['Y-', '휴대폰 쪽 변'], ['X-', '왼쪽 변'], ['X+', '오른쪽 변']];
@@ -80,7 +84,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
     if (profNew.value.trim() && !profiles.includes(profNew.value.trim())) profiles.push(profNew.value.trim());
     Object.assign(patch, {
       inspector: insp.value.trim(), mountProfile: profNew.value.trim() || prof.value, mountProfiles: profiles,
-      autoCapture: auto.checked, sound: sound.checked, syncUrl: url.value.trim(), syncToken: token.value,
+      autoCapture: auto.checked, sound: sound.checked, autoPocket: autoPk.checked, syncUrl: url.value.trim(), syncToken: token.value,
     });
     await saveSettings(patch);
     if (app.device && devName.value.trim()) { app.device.label = devName.value.trim(); await saveDevice(app.device); }
@@ -141,7 +145,8 @@ export async function settingsScreen(): Promise<HTMLElement> {
       field('측정자', insp), field('기기 이름', devName),
       field('장착 프로파일', prof, '프로파일을 바꾸면 그 프로파일의 보정값을 씁니다.'), field('프로파일 추가', profNew),
       h('label', { class: 'check' }, auto, h('span', null, '안정되면 자동 캡처')),
-      h('label', { class: 'check' }, sound, h('span', null, '소리 알림'))),
+      h('label', { class: 'check' }, sound, h('span', null, '소리 알림')),
+      h('label', { class: 'check' }, autoPk, h('span', null, '측정 후 자동 주머니 모드 (기준 측정 직후, 타워 브라켓 결과 3초 뒤)'))),
     h('div', { class: 'card' }, h('h3', null, '회사 표준 정렬'),
       h('p', { class: 'hint' }, '새로 등록되는 모든 PIECE에 적용됩니다 (이미 측정한 PIECE는 그대로).'),
       h('div', { class: 'flabel' }, 'normal 부재에 밀착하는 휴대폰 변'), h('div', { class: 'segbar wrap' }, alignBtns),

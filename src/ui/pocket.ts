@@ -1,41 +1,60 @@
-// 주머니 모드: 화면은 켜 둔 채 터치를 막아 이동 중 방향 추적을 이어 간다 (§16)
-import { h, keepAwake, vibrate } from './dom';
+// 주머니 모드: 화면은 켜 둔 채 터치를 막아 이동 중 방향 추적을 이어 간다 (§16, §17)
+// 화면에는 잠금 해제 방법만 보인다. 주머니 모드 중에는 자동 캡처도 멈춘다.
+import { h, keepAwake, vibrate, toast } from './dom';
 import { sensors } from '../sensor/hub';
-import { toast } from './dom';
-import { linkState } from './headingStatus';
 import type { Measurement } from '../db/types';
 
+const HOLD_MS = 1500;
 let overlay: HTMLElement | null = null;
 
-export async function enterPocketMode(statusText: () => string) {
+/** 주머니 모드 중인지 (캡처 위젯이 확인) */
+export const isPocket = () => !!overlay;
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+function ringSvg(): SVGSVGElement {
+  const s = document.createElementNS(SVGNS, 'svg');
+  s.setAttribute('viewBox', '0 0 140 140');
+  s.setAttribute('class', 'pk-ring');
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = `<circle cx="70" cy="70" r="60" class="pk-track"/><circle cx="70" cy="70" r="60" class="pk-fill" transform="rotate(-90 70 70)"/>
+    <g class="pk-finger"><circle cx="70" cy="70" r="15"/><circle cx="70" cy="70" r="25" class="pk-wave"/><circle cx="70" cy="70" r="35" class="pk-wave w2"/></g>`;
+  return s;
+}
+
+export async function enterPocketMode() {
   if (overlay) return;
   if (!sensors.running) {
     try { await sensors.start(); } catch (e: any) { toast(String(e?.message ?? e), 'err', 4000); return; }
   }
   await keepAwake(true);
-  const status = h('div', { class: 'pk-status' }, statusText());
-  const ring = h('div', { class: 'pk-ring' });
-  const hint = h('div', { class: 'pk-hint' }, '길게 누르면 풀립니다');
-  overlay = h('div', { class: 'pocket', role: 'dialog', 'aria-label': '주머니 모드' },
-    h('div', { class: 'pk-title' }, '주머니 모드'),
-    h('div', { class: 'pk-sub' }, '방향을 이어받는 중입니다. 화면을 끄거나 앱을 닫지 마세요.'),
-    status, ring, hint);
-  let timer: any = null;
+  const title = h('div', { class: 'pk-title' }, '화면을 길게 누르세요');
+  const sub = h('div', { class: 'pk-sub' }, '원이 다 차면 잠금이 풀립니다');
+  const ring = ringSvg();
+  overlay = h('div', { class: 'pocket', role: 'dialog', 'aria-label': '주머니 모드: 화면을 길게 누르면 잠금이 풀립니다' },
+    h('div', { class: 'pk-lock' }, '🔒 터치 잠김'),
+    ring, title, sub);
   let held: any = null;
-  const tick = setInterval(() => { status.textContent = statusText(); }, 1000);
-  const release = () => { if (held) { clearTimeout(held); held = null; } ring.classList.remove('on'); };
+  let msgT: any = null;
+  const reset = (early: boolean) => {
+    if (held) { clearTimeout(held); held = null; }
+    overlay?.classList.remove('holding');
+    if (early) {
+      title.textContent = '조금 더 길게 누르세요';
+      clearTimeout(msgT);
+      msgT = setTimeout(() => { title.textContent = '화면을 길게 누르세요'; }, 1600);
+    }
+  };
   overlay.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    ring.classList.add('on');
-    held = setTimeout(() => { vibrate(40); exit(); }, 1000);
+    clearTimeout(msgT);
+    overlay!.classList.add('holding');
+    title.textContent = '그대로 누르고 계세요';
+    held = setTimeout(() => { held = null; vibrate(40); exit(); }, HOLD_MS);
   });
-  overlay.addEventListener('pointerup', release);
-  overlay.addEventListener('pointercancel', release);
-  overlay.addEventListener('pointerleave', release);
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) overlay.addEventListener(ev, () => { if (held) reset(true); });
   overlay.addEventListener('contextmenu', (e) => e.preventDefault());
   const exit = () => {
-    clearInterval(tick);
-    if (timer) clearTimeout(timer);
+    clearTimeout(msgT);
     overlay?.remove();
     overlay = null;
     document.documentElement.classList.remove('pocket-on');
@@ -44,13 +63,25 @@ export async function enterPocketMode(statusText: () => string) {
   document.body.appendChild(overlay);
 }
 
-/** 주머니 모드 버튼 (기준 측정이 있으면 연결 상태를 함께 보여 줌) */
-export function pocketButton(rm?: Measurement): HTMLElement {
-  return h('button', { class: 'btn small', onclick: () => {
-    void enterPocketMode(() => {
-      if (!rm) return '이 블록의 기준 측정 전';
-      const ls = linkState(rm.heading, rm.alphaDeg);
-      return `${ls.title}\n${ls.detail}`;
-    });
-  } }, '주머니 모드');
+/**
+ * ms 뒤 자동 주머니 모드. 그 사이 화면을 누르거나 다른 화면으로 가면 취소.
+ * targetHash: 이 화면에 있을 때만 전환
+ */
+export function schedulePocket(ms: number, targetHash: string) {
+  let t: any = null;
+  const cleanup = () => {
+    clearTimeout(t);
+    document.removeEventListener('pointerdown', cancel, true);
+    window.removeEventListener('hashchange', onHash);
+  };
+  const cancel = () => cleanup();
+  const onHash = () => { if (location.hash !== targetHash) cleanup(); };
+  document.addEventListener('pointerdown', cancel, true);
+  window.addEventListener('hashchange', onHash);
+  t = setTimeout(() => { cleanup(); if (location.hash === targetHash) void enterPocketMode(); }, ms);
+}
+
+/** 주머니 모드 버튼 */
+export function pocketButton(_rm?: Measurement): HTMLElement {
+  return h('button', { class: 'btn small', onclick: () => void enterPocketMode() }, '주머니 모드');
 }

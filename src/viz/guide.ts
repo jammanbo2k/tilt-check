@@ -2,6 +2,7 @@
 import { V3, DEG, add, scale, sub, normalize, rotateAbout, rotate, cross, norm } from '../math/vec';
 import { rootFrame, RootInfo, ResultCode, GuideTerms } from '../math/compare';
 import { AlignCode, deviceToPiece } from '../math/frames';
+import { towerPlacement, TowerPlacement, PHONE_HALF_W, PHONE_HALF_L, TOWER_T } from './tower';
 import { Scene, Camera, render } from './r3d';
 import { h } from '../ui/dom';
 
@@ -423,7 +424,7 @@ export { norm };
 interface TowerGeo {
   r: V3; hh: V3; L: number; H: number; H2: number; H3: number; hb: number; T: number;
   P: (a: number, b: number, z: number) => V3;
-  phoneC: V3; phoneU: V3; phoneV: V3; R: number; gm: number;
+  phoneC: V3; phoneU: V3; phoneV: V3; touch: V3; pl: TowerPlacement; R: number; gm: number;
 }
 
 function towerGeo(p: GuideParams): TowerGeo {
@@ -431,16 +432,14 @@ function towerGeo(p: GuideParams): TowerGeo {
   const L = Math.max(100, p.root.lengthMm ?? 400); // 루트 방향 폭
   const H = Math.max(100, p.root.heightMm ?? 400); // 외판 → 바깥쪽 깊이
   const P = (a: number, b: number, z: number): V3 => add(add(scale(r, a), scale(hh, b)), [0, 0, z]);
-  const hb = H / 2, T = 10, H2 = 1.15 * H;
+  const hb = H / 2, T = TOWER_T, H2 = 1.15 * H;
   const H3 = H2 * (1 - hb / (H - 18));
-  const dUp = deviceToPiece([0, 1, 0], p.alignCode);
-  const dRight = deviceToPiece([1, 0, 0], p.alignCode);
-  const alongH = Math.abs(dot3(dUp, hh)) > 0.5 ? 76 : 36;
-  const acrossR = Math.abs(dot3(dRight, r)) > 0.5 ? 36 : 76;
-  // ③ 브라켓(h = hb)에 정렬 변이 닿고, 외판 반대쪽(h > hb) 칸, ② 수직판 옆
-  const phoneC = P(acrossR + 14, hb + T / 2 + 4 + alongH, 1);
+  // 회사 표준 정렬(밀착 변)·루트변으로 휴대폰 위치 계산 (§17)
+  const pl = towerPlacement(p.alignCode, p.root.edge, L, H, p.root.customHAngleDeg);
+  const vec = (q: [number, number], k: number): V3 => add(scale(r, q[0] * k), scale(hh, q[1] * k));
   return {
-    r, hh, L, H, H2, H3, hb, T, P, phoneC, phoneU: scale(dRight, 36), phoneV: scale(dUp, 76),
+    r, hh, L, H, H2, H3, hb, T, P, phoneC: P(pl.c[0], pl.c[1], 1), phoneU: vec(pl.u, PHONE_HALF_W), phoneV: vec(pl.v, PHONE_HALF_L),
+    touch: vec(pl.touch, 1), pl,
     R: p.root.radiusMm && p.root.radiusMm > 0 ? p.root.radiusMm : 2500, gm: (p.root.gammaDeg ?? 90) * DEG,
   };
 }
@@ -462,12 +461,25 @@ function towerBody(s: Scene, g: TowerGeo, T: (q: V3) => V3, style: 'solid' | 'gh
     const bot = [P(-L / 2, 0, -g.T), P(L / 2, 0, -g.T), P(L / 2, H, -g.T), P(-L / 2, H, -g.T)].map(T);
     s.poly(top, COL.plate, { stroke: '#8a5a12', lineWidth: 1.5 });
     for (let i = 0; i < 4; i++) s.poly([top[i], top[(i + 1) % 4], bot[(i + 1) % 4], bot[i]], COL.plate, {});
-    s.poly(web, COL.member, { stroke: '#2a4d80', lineWidth: 1, alpha: 0.9 });
-    s.poly(br, '#b3bcc6', { stroke: '#3f4b57', lineWidth: 1, alpha: 0.95 });
+    // ②·③ 은 서로 교차하므로 교차선에서 나눠 그려야 앞뒤가 맞게 보인다
+    const webBack: V3[] = [P(0, 0, H2), ...Array.from({ length: 7 }, (_, i) => { const t = (Math.PI / 2) * (i / 6); return P(0, sc * Math.sin(t), sc * Math.cos(t)); }), P(0, hb, 0), P(0, hb, H3)].map(T);
+    const webFront: V3[] = [P(0, hb, 0), P(0, H - 18, 0), P(0, hb, H3)].map(T);
+    const brL: V3[] = [P(-L / 2 + 8, hb, 0), P(0, hb, 0), P(0, hb, H3)].map(T);
+    const brR: V3[] = [P(0, hb, 0), P(L / 2 - 8, hb, 0), P(0, hb, H3)].map(T);
+    s.poly(webBack, COL.member, { stroke: '#2a4d80', lineWidth: 1, alpha: 0.92 });
+    s.poly(webFront, COL.member, { stroke: '#2a4d80', lineWidth: 1, alpha: 0.92 });
+    s.poly(brL, '#b3bcc6', { stroke: '#3f4b57', lineWidth: 1, alpha: 0.95 });
+    s.poly(brR, '#b3bcc6', { stroke: '#3f4b57', lineWidth: 1, alpha: 0.95 });
     const pc = g.phoneC, U = g.phoneU, V = g.phoneV;
-    s.poly([T(sub(sub(pc, U), V)), T(sub(add(pc, U), V)), T(add(add(pc, U), V)), T(add(sub(pc, U), V))], COL.phone, { shade: false });
-    s.poly([T(sub(sub(pc, scale(U, 0.82)), scale(V, 0.8))), T(sub(add(pc, scale(U, 0.82)), scale(V, 0.8))), T(add(add(pc, scale(U, 0.82)), scale(V, 0.8))), T(add(sub(pc, scale(U, 0.82)), scale(V, 0.8)))], COL.screen, { shade: false });
-    s.line(T(add(sub(pc, U), V)), T(add(add(pc, U), V)), '#e0262f', { width: 4 });
+    const at = (a: number, b: number) => T(add(add(pc, scale(U, a)), scale(V, b)));
+    s.poly([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], COL.phone, { shade: false });
+    s.poly([at(-0.82, -0.8), at(0.82, -0.8), at(0.82, 0.72), at(-0.82, 0.72)], COL.screen, { shade: false });
+    // 머리(윗변) 표시: 노란 삼각형
+    s.poly([at(-0.3, 0.78), at(0.3, 0.78), at(0, 0.95)], '#ffc72c', { shade: false });
+    // 밀착 변(빨간색): 닿는 부재 쪽 변
+    const tU = dot3(U, g.touch), tV = dot3(V, g.touch);
+    if (Math.abs(tV) >= Math.abs(tU)) { const sv = Math.sign(tV); s.line(at(-1, sv), at(1, sv), '#e0262f', { width: 5 }); }
+    else { const su = Math.sign(tU); s.line(at(su, -1), at(su, 1), '#e0262f', { width: 5 }); }
   } else {
     const col = style === 'ghost' ? COL.ghost : COL.orig;
     const dash = style === 'ghost' ? [] : [6, 5];
@@ -505,18 +517,21 @@ function buildTowerScene(p: GuideParams, stage: Stage, tAnim: number, k: number)
   towerBody(s, g, towerPose(g, hNow, tNow, pp), 'solid');
   // 루트선
   s.line(g.P(-g.L / 2, 0, 0.5), g.P(g.L / 2, 0, 0.5), COL.axis, { width: 4 });
-  s.label({ p: g.P(0, g.H * 0.15, g.H2 * 0.75), text: '② 수직판', color: '#2a4d80', size: 12, offset: [6, 0] });
+  const sd = g.pl.side; // 휴대폰이 있는 쪽
+  s.label({ p: g.P(0, g.H * 0.12, g.H2 * 0.8), text: '② 수직판', color: '#2a4d80', size: 12, offset: [6, 0] });
   if (stage === 'HINGE') {
-    s.label({ p: g.P(g.L * 0.5, 0, 0), text: '루트', color: COL.axis, size: 12, offset: [8, 4] });
-    s.label({ p: g.P(g.L * 0.5, g.H * 0.45, 0), text: '① 수평판', color: '#7a4a08', size: 13, offset: [10, 4] });
-    s.label({ p: g.P(-g.L * 0.3, g.hb, g.H3 * 0.3), text: '③ 브라켓', color: '#3f4b57', size: 12, anchor: 'right', offset: [-6, -6] });
+    s.label({ p: g.P(-sd * g.L * 0.48, 0, 0), text: '루트', color: COL.axis, size: 12, offset: [8, 4] });
+    s.label({ p: g.P(-sd * g.L * 0.4, g.H * 0.85, 0), text: '① 수평판', color: '#7a4a08', size: 13, offset: [10, 10] });
+    s.label({ p: g.P(-sd * g.L * 0.32, g.hb, g.H3 * 0.25), text: '③ 브라켓', color: '#3f4b57', size: 12, anchor: 'right', offset: [-6, -10] });
   }
   s.label({ p: shellPt(-g.L * 0.75, g.H * 1.2), text: '외판', color: '#4b5563', size: 12, bold: false });
   if (stage !== 'TWIST' && Math.abs(p.cRootDeg) >= 0.01) {
     s.line(g.P(-g.L * 0.9, 0, 0), g.P(g.L * 0.9, 0, 0), COL.axis, { width: 2, dash: [4, 4] });
-    const from = orig(g.P(0, g.H, 0)), to = target(g.P(0, g.H, 0));
+    // 바깥쪽 끝 화살표: 휴대폰 반대쪽에 두어 휴대폰을 가리지 않게
+    const ea = -sd * g.L * 0.3;
+    const from = orig(g.P(ea, g.H, 0)), to = target(g.P(ea, g.H, 0));
     s.arrow(from, to, COL.arrow, { width: 5 });
-    s.label({ p: to, text: `${tt.top} ${amt(p.plateTopMm, p.cRootDeg)} ${p.cRootDeg > 0 ? tt.up : tt.down}`, color: COL.arrow, size: 15, offset: [10, 18] });
+    s.label({ p: to, text: `${tt.top} ${amt(p.plateTopMm, p.cRootDeg)} ${p.cRootDeg > 0 ? tt.up : tt.down}`, color: COL.arrow, size: 15, anchor: 'center', offset: [0, p.cRootDeg > 0 ? -16 : 30] });
   }
   if (stage !== 'HINGE' && Math.abs(p.cTwistDeg) >= 0.01) {
     const mv = pp ? -1 : 1;
@@ -529,8 +544,9 @@ function buildTowerScene(p: GuideParams, stage: Stage, tAnim: number, k: number)
     s.label({ p: pin, text: `${pp ? p.root.labelPlus : p.root.labelMinus} 끝 그대로`, color: '#111827', size: 13, anchor: 'center', offset: [0, 34] });
   }
   if (p.uPiece) {
-    const base = g.P(g.L / 2, g.H, 0);
-    const down = scale(normalize(p.uPiece), -g.H * 0.3);
+    // 중력 표시는 외판 위쪽(판에서 떨어진 곳)에
+    const base = shellPt(-sd * g.L * 0.6, g.H * 0.62);
+    const down = scale(normalize(p.uPiece), -g.H * 0.24);
     s.arrow(base, add(base, down), COL.grav, { width: 3, head: 10 });
     s.label({ p: add(base, down), text: '아래(중력)', color: COL.grav, size: 12, offset: [6, 12] });
   }
@@ -540,11 +556,11 @@ function buildTowerScene(p: GuideParams, stage: Stage, tAnim: number, k: number)
 function towerCamera(p: GuideParams): Camera {
   const g = towerGeo(p);
   const cam = new Camera();
-  const C = g.P(0, g.H * 0.5, g.H * 0.3);
-  const D = 2.3 * Math.max(g.L, g.H2);
+  const C = g.P(0, g.H * 0.55, g.H * 0.22);
+  const D = 2.25 * Math.max(g.L, g.H2);
   // 바깥쪽(외판 반대쪽)에서 외판을 향해, 조금 위·오른쪽에서
-  const dRight = deviceToPiece([1, 0, 0], p.alignCode);
-  const dir = normalize(add(add(scale(g.hh, 0.8), [0, 0, 0.72]), scale(dRight, 0.62)));
+  // 휴대폰이 있는 쪽에서 봐야 ② 수직판에 가리지 않는다
+  const dir = normalize(add(add(scale(g.hh, 0.8), [0, 0, 1.0]), scale(g.r, 0.9 * g.pl.side)));
   cam.target = C;
   cam.eye = add(C, scale(dir, D));
   const ug = p.uPiece ? normalize(p.uPiece) : ([0, 0, 1] as V3);

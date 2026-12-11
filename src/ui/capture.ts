@@ -1,6 +1,7 @@
 // 측정 캡처 위젯: 실시간 판독, 안정 표시, 자동 캡처, 진동 시 완화 저장
 import { h, beep, vibrate, fmt } from './dom';
 import { sensors } from '../sensor/hub';
+import { isPocket } from './pocket';
 import { SampleWindow, StabilityTracker } from '../sensor/filter';
 import { applyCalibration } from '../math/calibration';
 import { deviceToPiece, AlignCode } from '../math/frames';
@@ -69,8 +70,15 @@ export function captureWidget(o: CaptureOpts) {
     o.onCapture(pt, relaxed);
   }
 
+  let pocketPaused = false;
   const unsub = sensors.subscribe((a, t) => {
     if (captured) return;
+    // 주머니 모드 중에는 잡지 않는다 (주머니·책상 위에서 잘못 캡처되지 않게). 풀리면 처음부터
+    if (isPocket()) {
+      if (!pocketPaused) { pocketPaused = true; win.reset(); tracker.reset(); setRing(0); rcB.textContent = '–'; btn.disabled = true; state.textContent = '주머니 모드 중'; state.className = 'stab-state'; }
+      return;
+    }
+    if (pocketPaused) { pocketPaused = false; startedAt = performance.now(); }
     win.push(a, t);
     if (t - lastUi < 120) return;
     lastUi = t;

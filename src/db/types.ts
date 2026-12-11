@@ -139,6 +139,7 @@ export interface Settings {
   standardAlign: AlignCode; // 회사 표준 정렬 (normal 부재에 밀착하는 휴대폰 변)
   standardRootEdge: RootEdge; // 회사 표준 루트변
   headingModel: HeadingModel; // 자이로 방위 불확실성 모델 (§16)
+  autoPocket: boolean; // 기준 측정 직후·대상 결과 3초 뒤 자동 주머니 모드 (§17)
   gyroUnitScale: number; // rotationRate → rad/s
   gyroSign: 1 | -1;
   gyroUnitLocked: boolean;
@@ -185,6 +186,7 @@ export const DEFAULT_SETTINGS: Settings = {
   standardAlign: 'TOP',
   standardRootEdge: 'Y+', // 타워 브라켓: 휴대폰 윗변을 ③ 브라켓에 밀착, 루트(외판 접합 변)는 브라켓 너머
   headingModel: { ...DEFAULT_HEADING_MODEL },
+  autoPocket: true,
   gyroUnitScale: Math.PI / 180,
   gyroSign: 1,
   gyroUnitLocked: false,

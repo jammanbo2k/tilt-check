@@ -4,6 +4,8 @@ import { screen } from '../layout';
 import { app } from '../state';
 import { coverGuideHTML } from '../../viz/guides';
 import { memberGuide } from './measure';
+import { towerPlanSVG, towerPlacement, placementText } from '../../viz/tower';
+import { autoRootLabels } from '../../math/compare';
 
 type K = 'cover' | 'ref' | 'tgt';
 
@@ -15,6 +17,7 @@ export function guideScreen(_p: any, q: URLSearchParams): HTMLElement {
   const draw = () => {
     btns.forEach((b, i) => b.classList.toggle('on', items[i][0] === cur));
     const align = app.settings.standardAlign;
+    const edge = app.settings.standardRootEdge;
     host.replaceChildren(
       cur === 'cover'
         ? h('div', { class: 'card' }, h('h3', null, '측정할 수 없는 케이스'), h('p', { class: 'muted' }, '뒷면이 바닥에 3점 이상 닿아 고정되어야 합니다. 접촉면이 작거나 두께가 고르지 않은 케이스는 측정 중 흔들리거나 미끄러집니다.'), html(coverGuideHTML()),
@@ -26,11 +29,13 @@ export function guideScreen(_p: any, q: URLSearchParams): HTMLElement {
               h('li', null, '윗면이 DECK 주판과 평행해야 합니다.'),
               h('li', null, '블록마다 하나를 정해 두고, 그 블록의 모든 측정 부재와 비교합니다.'),
               h('li', null, '기준은 60분마다 다시 잽니다. 블록이 움직이거나 햇빛에 휘면 값이 바뀝니다.'))))
-          : h('div', null, memberGuide('TARGET', align), h('div', { class: 'card' }, h('h3', null, '고르는 기준'),
+          : h('div', null, memberGuide('TARGET', align), h('div', { class: 'card' }, h('h3', null, '휴대폰 놓는 법 (회사 표준)'),
+            html(towerPlanSVG(align, edge, autoRootLabels(align, edge), { size: 240 })),
+            h('p', { class: 'hint' }, `${placementText(towerPlacement(align, edge), autoRootLabels(align, edge)).short}. 표준은 설정 → 회사 표준 정렬에서 바꿉니다.`)),
+            h('div', { class: 'card' }, h('h3', null, '고르는 기준'),
             h('ul', { class: 'notes' },
               h('li', null, '부재 이면부 외판에 붙는 타워 브라켓입니다. ① 수평판(400×400), ② 수직판(외판에 직각인 삼각판), ③ 브라켓(외판과 나란한 삼각판)이 십자로 짜여 있습니다.'),
               h('li', null, '① 수평판의 한 변과 ② 수직판의 뒤쪽 긴 변이 외판에 붙습니다. 이 외판 접합 변이 루트입니다.'),
-              h('li', null, '휴대폰은 외판 반대쪽 칸에 놓고, 정해진 변을 ③ 브라켓에 붙입니다.'),
               h('li', null, '수정은 앞뒤(루트를 축으로 바깥쪽 끝 올리기·내리기)와 좌우(한쪽 끝을 축으로) 두 가지입니다.'),
               h('li', null, '② 수직판 방향은 PIECE마다 달라 휴대폰 머리 방향도 기준 때와 다릅니다. 앱이 자이로로 그 차이를 이어받으니, 기준을 잰 뒤에는 앱을 켠 채(주머니 모드) 들고 오세요. 화면이 꺼지면 기준을 다시 재야 합니다.')))));
   };

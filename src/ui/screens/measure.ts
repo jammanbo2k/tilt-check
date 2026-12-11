@@ -14,7 +14,10 @@ import { angleBetweenDeg, V3 } from '../../math/vec';
 import { applyCalibration } from '../../math/calibration';
 import { go, onLeave } from '../router';
 import { thetaText } from '../verdict';
+import { towerPlacement, placementText } from '../../viz/tower';
+import { autoRootLabels, type RootEdge } from '../../math/compare';
 import { linkLine } from '../headingStatus';
+import { enterPocketMode, schedulePocket } from '../pocket';
 export { thetaText };
 import { sensors } from '../../sensor/hub';
 import { SampleWindow } from '../../sensor/filter';
@@ -29,14 +32,19 @@ export const TOWER_TERMS: GuideTerms = {
 };
 
 /** 부재 안내 도면 + 한 줄 지시 */
-export function memberGuide(role: 'REFERENCE' | 'TARGET', align: Piece['alignCode'], compact = false): HTMLElement {
+/** 부재 배치 안내 그림 + 문구. 대상(타워 브라켓)은 정렬 변·루트변으로 휴대폰 위치를 계산 (§17) */
+export function memberGuide(role: 'REFERENCE' | 'TARGET', align: Piece['alignCode'], compact = false, rootEdge: RootEdge = app.settings.standardRootEdge): HTMLElement {
   const edge = ALIGN_LABEL[align].replace('휴대폰 ', '');
+  const touch = h('span', { class: 'touch' }, `${edge}(빨간 변)`);
+  let cap: (HTMLElement | string)[];
+  if (role === 'REFERENCE') cap = [h('b', null, 'STIFFENER 윗면에 올려놓으세요'), h('span', null, 'FRAME에 붙은 STIFFENER 중 DECK 주판과 평행한 면입니다. ', touch, '을 FRAME에 붙이고 손을 떼세요.')];
+  else {
+    const t = placementText(towerPlacement(align, rootEdge), autoRootLabels(align, rootEdge));
+    cap = [h('b', null, t.title), h('span', null, t.before, touch, t.after)];
+  }
   return h('div', { class: `guide-card${compact ? ' compact' : ''}` },
-    h('div', { class: 'guide-art' }, html(role === 'REFERENCE' ? referenceGuideSVG(align) : targetGuideSVG(align))),
-    h('div', { class: 'guide-cap' },
-      role === 'REFERENCE'
-        ? [h('b', null, 'STIFFENER 윗면에 올려놓으세요'), h('span', null, 'FRAME에 붙은 STIFFENER 중 DECK 주판과 평행한 면입니다. ', h('span', { class: 'touch' }, `${edge}(빨간 변)`), '을 FRAME에 붙이고 손을 떼세요.')]
-        : [h('b', null, '① 수평판의 바깥쪽 칸에 올려놓으세요'), h('span', null, '외판 반대쪽 칸, ② 수직판 옆에 놓고 ', h('span', { class: 'touch' }, `${edge}(빨간 변)`), '을 ③ 브라켓에 붙인 뒤 손을 떼세요.')]));
+    h('div', { class: 'guide-art' }, html(role === 'REFERENCE' ? referenceGuideSVG(align) : targetGuideSVG(align, rootEdge))),
+    h('div', { class: 'guide-cap' }, ...cap));
 }
 
 /**
@@ -176,11 +184,17 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
       });
       if (isRef) {
         if (driftDeg !== undefined && driftDeg > s.driftThrDeg) toast(`블록 자세가 ${fmt(driftDeg, 3)}° 바뀌었습니다. 이후 판정은 새 기준으로 합니다.`, 'warn', 6000);
-        else if (snap?.chain) toast('기준을 저장했습니다. 앱을 켠 채로 대상까지 들고 가세요.', 'ok', 4000);
         else toast('기준을 저장했습니다.', 'ok');
         const ret = q.get('return');
         go(ret ? (ret.startsWith('live:') ? `#/live/${ret.slice(5)}` : `#/measure/${ret}`) : '#/target');
-      } else go(`#/result/${m.id}`);
+        // 기준을 잰 뒤에는 바로 주머니 모드 (대상까지 들고 이동, §17)
+        if (s.autoPocket) setTimeout(() => void enterPocketMode(), 250);
+      } else {
+        const hash = `#/result/${m.id}`;
+        go(hash);
+        // 대상 결과는 3초 보여 준 뒤 주머니 모드. 그 사이 화면을 누르면 취소
+        if (s.autoPocket) setTimeout(() => { toast('3초 뒤 주머니 모드 · 화면을 누르면 그대로 둡니다', 'info', 2800); schedulePocket(3000, hash); }, 150);
+      }
     } catch (e: any) {
       toast(String(e?.message ?? e), 'err');
       saving = false;
@@ -213,7 +227,7 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
   return screen(title, back,
     cs.state !== 'ok' ? statusChips() : null,
     ...notes,
-    memberGuide(isRef ? 'REFERENCE' : 'TARGET', p.alignCode, true),
+    memberGuide(isRef ? 'REFERENCE' : 'TARGET', p.alignCode, true, p.root?.edge),
     h('div', { class: 'card' }, sensorGate(start)));
 }
 
