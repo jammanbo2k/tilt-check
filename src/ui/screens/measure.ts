@@ -1,13 +1,12 @@
 // 측정 (체크리스트 없음, 측정 즉시 자동 저장), 실시간 맞춤
-import { h, toast, fmt, svg, html, keepAwake, stayAwake, markActivity, beep, vibrate } from '../dom';
+import { h, toast, fmt, svg, html, keepAwake, beep, vibrate } from '../dom';
 import { screen, sensorGate, statusChips, badge } from '../layout';
 import { app, calStatus, ageText } from '../state';
 import { captureWidget } from '../capture';
-import { getPiece, piecePath, pathLabel, latestRef, measurementsOf, addMeasurement, getCalibration, listTargetsOf } from '../../db/repo';
+import { getPiece, piecePath, pathLabel, latestRef, measurementsOf, addMeasurement, getCalibration } from '../../db/repo';
 import { MeasPoint, MeasurementKind, KIND_LABEL, StoredResult, Piece, Measurement, CODE_LABEL } from '../../db/types';
 import { deviceToPiece, pieceToDevice } from '../../math/frames';
 import { HeadingSnap, headingDelta, yawAlignedRef, HeadingDelta } from '../../sensor/heading';
-import { AnchorSet, anchorsFrom, resolveHeading } from '../../sensor/anchors';
 import { averagePoints, evaluate, pieceAngles, alignSensitivityDeg, GuideTerms } from '../../math/compare';
 import { referenceGuideSVG, targetGuideSVG } from '../../viz/guides';
 import { ALIGN_LABEL } from '../../math/frames';
@@ -53,11 +52,10 @@ export function memberGuide(role: 'REFERENCE' | 'TARGET', align: Piece['alignCod
  * 두 측정이 같은 자이로 추적 구간이면 기준값을 대상과 같은 방위로 돌려 비교하고,
  * 아니면 기울기 크기만으로 범위 판정한다.
  */
-export function evaluateFor(p: Piece, ref: Measurement, uPiece: V3, snap?: HeadingSnap, anchors?: AnchorSet): StoredResult {
+export function evaluateFor(p: Piece, ref: Measurement, uPiece: V3, snap?: HeadingSnap): StoredResult {
   const tolA = p.toleranceAngleDeg ?? app.settings.tolAngleDeg;
   const tolT = p.normalMemberLengthMm ? p.toleranceTipMm ?? app.settings.tolTipMm : undefined;
-  // 방향: 앵커(기준·방향을 아는 측정·이 PIECE 이전 측정) 중 가장 정확한 것 (§19)
-  const hd: HeadingDelta = anchors ? resolveHeading(anchors, snap, app.settings.headingModel) : { ...headingDelta(ref.heading, snap, app.settings.headingModel), source: 'CHAIN' };
+  const hd: HeadingDelta = headingDelta(ref.heading, snap, app.settings.headingModel);
   let uRef = ref.uPiece;
   if (hd.known) {
     const uRefDev = pieceToDevice(ref.uPiece, ref.alignCode);
@@ -70,14 +68,6 @@ export function evaluateFor(p: Piece, ref: Measurement, uPiece: V3, snap?: Headi
     heading: { known: hd.known, uncDeg: hd.uncDeg },
   });
   return { ...e, tolAngleDeg: tolA, tolTipMm: tolT, heading: hd };
-}
-
-/** 이 PIECE 비교에 쓸 방향 앵커 (같은 기준 PIECE의 기준 측정 + 대상 측정) */
-export async function headingAnchors(p: Piece, ref: Measurement): Promise<AnchorSet> {
-  const refMs = p.refPieceId ? (await measurementsOf(p.refPieceId)).filter((m) => m.kind === 'REF' || m.kind === 'REF_RECHECK') : [ref];
-  const targets = p.refPieceId ? await listTargetsOf(p.refPieceId) : [p];
-  const tms = (await Promise.all(targets.map((t) => measurementsOf(t.id)))).flat().filter((m) => m.kind !== 'REF' && m.kind !== 'REF_RECHECK');
-  return anchorsFrom(ref, p.id, refMs, tms);
 }
 
 export const HEADING_REASON: Record<string, string> = {
@@ -142,7 +132,7 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
       flags.push('DEVICE_MISMATCH');
     }
     // 기준 이후 방향 연결 상태 (끊겼으면 재기 전에 알림)
-    notes.push(linkLine(ref, undefined, isRef ? undefined : await headingAnchors(p, ref)));
+    notes.push(linkLine(ref));
     if (ref.alphaDeg > s.alphaWarnDeg) {
       flags.push('ALPHA_WARN');
       notes.push(h('div', { class: 'warnbox strong' }, h('b', null, `급경사면 (α ${fmt(ref.alphaDeg, 0)}°)`),
@@ -155,7 +145,7 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
   let relaxedAny = false;
   let cw: ReturnType<typeof captureWidget> | null = null;
   let saving = false;
-  onLeave(() => { cw?.destroy(); });
+  onLeave(() => { cw?.destroy(); keepAwake(false); });
   const wrap = h('div');
 
   const save = async () => {
@@ -175,12 +165,10 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
       const snap = points[0].heading;
       if (snap && snap.gyro === 'UNCHECKED') f.push('GYRO_UNCHECKED');
       if (ref) {
-        result = evaluateFor(p, ref, uPiece, snap, await headingAnchors(p, ref));
+        result = evaluateFor(p, ref, uPiece, snap);
         if (result.large) f.push('LARGE_ANGLE');
         if (result.unobservable) f.push('UNOBS');
         if (result.heading && !result.heading.known) f.push('HEADING_LOST');
-        if (result.heading?.source === 'PIECE') f.push('HEADING_PIECE');
-        if (result.heading?.mismatchDeg !== undefined) f.push('HEADING_MISMATCH');
       } else {
         const prev = await latestRef(p.id);
         if (prev) {
@@ -200,11 +188,6 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
         const ret = q.get('return');
         go(ret ? (ret.startsWith('live:') ? `#/live/${ret.slice(5)}` : `#/measure/${ret}`) : '#/target');
         // 기준을 잰 뒤에는 바로 주머니 모드 (대상까지 들고 이동, §17)
-        if (s.autoPocket) setTimeout(() => void enterPocketMode(), 250);
-      } else if (q.get('return')) {
-        // 방향 다시 잡기: 이미 잰 PIECE를 다시 재서 방향을 잡은 뒤 원래 PIECE로 (§19)
-        toast(`${p.pieceNo}에서 방향을 다시 잡았습니다 (θ ${fmt(result?.thetaDeg, 2)}°). 앱을 켠 채 돌아가세요.`, 'ok', 4000);
-        go(`#/measure/${q.get('return')}`);
         if (s.autoPocket) setTimeout(() => void enterPocketMode(), 250);
       } else {
         const hash = `#/result/${m.id}`;
@@ -237,8 +220,7 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
       cw.el));
   };
   const start = () => {
-    stayAwake();
-    keepAwake(true).then((ok) => { if (!ok) toast('화면이 꺼지면 방향이 끊깁니다. 가끔 화면을 터치하세요.', 'warn', 3500); });
+    keepAwake(true).then((ok) => { if (!ok) toast('측정 중 화면이 꺼지지 않게 가끔 터치하세요.', 'warn', 3500); });
     next();
     return wrap;
   };
@@ -269,17 +251,15 @@ export async function liveScreen(params: Record<string, string>): Promise<HTMLEl
   let announced = false;
   let last = 0;
   let unsub: (() => void) | null = null;
-  onLeave(() => { unsub?.(); });
+  onLeave(() => { unsub?.(); keepAwake(false); });
   const amount = (x: { mainMm?: number; mainDeg: number }) => (x.mainMm !== undefined ? `${fmt(x.mainMm, 1)} mm` : `${fmt(x.mainDeg, 2)}°`);
 
-  const anchors = await headingAnchors(p, ref);
   const start = () => {
-    stayAwake();
+    keepAwake(true);
     unsub = sensors.subscribe((a, t) => {
       win.push(a, t);
       if (t - last < 200) return;
       last = t;
-      markActivity();
       const st = win.stats();
       if (!st.mean || st.n < 10) return;
       const u = deviceToPiece(applyCalibration(st.mean, app.cal), p.alignCode);

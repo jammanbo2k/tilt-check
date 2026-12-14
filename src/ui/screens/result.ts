@@ -4,8 +4,7 @@ import { screen, badge, emphasize } from '../layout';
 import { TOWER_TERMS, HEADING_REASON } from './measure';
 import { verdictOf, VERDICT_LABEL, thetaText } from '../verdict';
 import { app, ageText } from '../state';
-import { getMeasurement, getPiece, piecePath, pathLabel, attachmentsOf, addAttachment, listTargetsOf, measurementsOf } from '../../db/repo';
-import { HEADING_SOURCE_LABEL } from '../../sensor/anchors';
+import { getMeasurement, getPiece, piecePath, pathLabel, attachmentsOf, addAttachment } from '../../db/repo';
 import { CODE_LABEL, KIND_LABEL, QUALITY_FLAG_LABEL } from '../../db/types';
 import { alignSensitivityDeg } from '../../math/compare';
 import { guideViewer } from '../../viz/guide';
@@ -65,37 +64,17 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
   const refHref = p.refPieceId ? `#/measure/${p.refPieceId}?return=${p.id}` : '#/ref';
   // 방향을 모르면 불합격이어도 수정 방향을 줄 수 없다 → 이유와 할 일을 바로 보여 준다 (§18)
   const lost = !r.pass && !!hd && !hd.known;
-  // 방향 다시 잡기 후보: 방향을 아는 측정이 있는 같은 블록의 다른 PIECE (기준까지 가지 않아도 됨, §19)
-  const reAnchor: HTMLElement[] = [];
-  if (lost && p.refPieceId) {
-    const others = (await listTargetsOf(p.refPieceId)).filter((t) => t.id !== p.id);
-    const cands: { piece: typeof p; at: number }[] = [];
-    for (const t of others) {
-      const ms = (await measurementsOf(t.id)).filter((x) => x.heading && x.result?.heading?.known);
-      if (ms.length) cands.push({ piece: t, at: ms[ms.length - 1].createdAt });
-    }
-    cands.sort((a, b) => b.at - a.at);
-    for (const c of cands.slice(0, 3))
-      reAnchor.push(h('a', { class: 'btn', href: `#/measure/${c.piece.id}?return=${p.id}` }, `${c.piece.pieceNo}에서 방향 다시 잡기`));
-  }
   const headingCard = lost
     ? h('div', { class: 'warnbox strong' },
       h('b', null, v === 'UNDET' ? '방향 추적이 끊겨 판정할 수 없습니다' : '수정이 필요하지만, 방향 추적이 끊겨 수정 방향을 안내할 수 없습니다'),
-      h('p', null, `${HEADING_REASON[hd!.reason ?? 'LOST'] ?? ''}. 기울기 크기만으로 보면 θ는 ${thetaText(r)} 사이입니다.`),
-      h('p', null, reAnchor.length
-        ? '이미 잰 가까운 PIECE에 휴대폰을 표준 위치로 다시 올려놓으면 방향이 다시 잡힙니다. 기준까지 가지 않아도 됩니다.'
-        : '기준을 다시 재고 앱을 켠 채 돌아오면 수정 안내가 나옵니다.'),
-      h('div', { class: 'row gap wrap' }, ...reAnchor, h('a', { class: `btn ${reAnchor.length ? '' : 'primary'}`, href: refHref }, '기준 다시 재고 이 PIECE 측정')))
+      h('p', null, `${HEADING_REASON[hd!.reason ?? 'LOST'] ?? ''}. 기울기 크기만으로 보면 θ는 ${thetaText(r)} 사이입니다. 기준을 다시 재고 앱을 켠 채 돌아오면 수정 안내가 나옵니다.`),
+      h('a', { class: 'btn primary', href: refHref }, '기준 다시 재고 이 PIECE 측정'))
     : v === 'UNDET'
       ? h('div', { class: 'warnbox strong' },
         h('b', null, '판정 오차 때문에 확정할 수 없습니다'),
         h('p', null, r.notes[0] ?? ''),
         (r.errBoundDeg ?? 0) >= 0.5 * r.tolAngleDeg ? h('a', { class: 'btn primary', href: refHref }, '기준 다시 재기') : null)
       : null;
-  const mismatchCard = hd?.mismatchDeg !== undefined
-    ? h('div', { class: 'warnbox' }, h('b', null, '휴대폰 위치를 확인하세요'),
-      h('p', null, `자이로로 이어받은 방향과 이 PIECE 이전 측정의 방향이 ${fmt(hd.mismatchDeg, 1)}° 다릅니다. 휴대폰을 표준 위치(정해진 변을 부재에 밀착)에 놓았는지 확인하고 다시 측정하세요.`))
-    : null;
   const guideCard = h('div', { class: 'card' });
   let viewer: ReturnType<typeof guideViewer> | null = null;
   onLeave(() => viewer?.destroy());
@@ -133,7 +112,7 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
       h('tr', null, h('th', null, '판 기울이기 / 루트 끝 돌리기'), h('td', null, `${fmt(r.cRootDeg, 3)}° / ${fmt(r.cTwistDeg, 3)}°`)),
       h('tr', null, h('th', null, 'ΔX / ΔY'), h('td', null, `${fmt(r.dXdeg, 3)}° / ${fmt(r.dYdeg, 3)}°`)),
       h('tr', null, h('th', null, '면 기울기 α (기준 / 대상)'), h('td', null, `${fmt(r.alphaRefDeg, 1)}° / ${fmt(r.alphaTgtDeg, 1)}°`)),
-      hd ? h('tr', null, h('th', null, '휴대폰 방향'), h('td', null, hd.known ? `기준 대비 ${fmt(hd.dPsiDeg, 1)}° · 오차 ±${fmt(hd.uncDeg, 1)}° · ${HEADING_SOURCE_LABEL[hd.source ?? 'CHAIN']}` : '끊김')) : null,
+      hd ? h('tr', null, h('th', null, '휴대폰 방향 (자이로)'), h('td', null, hd.known ? `기준 대비 ${fmt(hd.dPsiDeg, 1)}° · 오차 ±${fmt(hd.uncDeg, 1)}°` : '끊김')) : null,
       r.errBoundDeg !== undefined ? h('tr', null, h('th', null, '방향 때문에 생기는 판정 오차'), h('td', null, `±${fmt(r.errBoundDeg, 3)}°`)) : null,
       h('tr', null, h('th', null, '마킹선 1° 이탈 시 판정 오차'), h('td', null, `≈ ${fmt(r.sens1degDeg, 3)}°`)),
       h('tr', null, h('th', null, '관측성 σmin'), h('td', null, `${fmt(r.sigmaMin, 2)}${r.unobservable ? ' (판정 불가 성분 있음)' : ''}`)),
@@ -143,7 +122,6 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
 
   return screen(`${p.pieceNo}  ${pp.block.blockNo}`, back, meta, verdict,
     headingCard,
-    mismatchCard,
     canGuide ? guideCard : null,
     info,
     h('div', { class: 'card' }, photos, photoBtn),

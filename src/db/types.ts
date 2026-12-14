@@ -209,6 +209,7 @@ export const QUALITY_FLAG_LABEL: Record<string, string> = {
   UNOBS: '판정 불가 성분',
   SIM: '시뮬레이터 측정',
   HEADING_LOST: '방향 끊김',
+  // v1.7(롤백됨)에서 만든 기록 표시용
   HEADING_PIECE: '방향: 이 PIECE 이전 측정 기준',
   HEADING_MISMATCH: '휴대폰 위치 확인 필요',
   GYRO_UNCHECKED: '자이로 미확인',
