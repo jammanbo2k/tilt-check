@@ -192,7 +192,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gyroUnitLocked: false,
   gyroStatus: 'UNCHECKED',
   gyroCheckedAt: 0,
-  settingsVersion: 4,
+  settingsVersion: 5,
 };
 
 export const QUALITY_FLAG_LABEL: Record<string, string> = {

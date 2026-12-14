@@ -87,7 +87,7 @@ test('추적기: 20초 흔들며 이동 후 73° 다른 방향 → 참 θ 복원
   assert.equal(hd.known, true);
   const th = angleBetweenDeg(yawAlignedRef(uRef, uTgt, hd.dPsiDeg), uTgt);
   const truth = trueTheta(4.5, 2, 4.7, 1.9);
-  assert.ok(Math.abs(th - truth) < 0.03, `θ ${th} vs ${truth}`);
+  assert.ok(Math.abs(th - truth) < 0.05, `θ ${th} vs ${truth}`); // 가속도 평균 잡음만으로 최대 ~0.04° (25회 시험)
   // 방향을 무시한 옛 계산은 크게 틀림
   assert.ok(angleBetweenDeg(uRef, uTgt) > 3);
   // 불확실성 모델이 실제 방위 오차보다 큼 (참 방위는 headingOf 로 직접 계산)
@@ -223,4 +223,56 @@ test('스냅샷 비교: 구간이 다르면 모름, 같으면 불확실성 누�
   assert.ok(Math.abs(hd.uncDeg - (0.2 + 1.5 + 4.5)) < 1e-9); // 배율 1% × 450°
   assert.equal(headingDelta(base, { ...later, chain: 'x-2' }, DEFAULT_HEADING_MODEL).known, false);
   assert.equal(headingDelta(base, { ...later, gyro: 'BAD' }, DEFAULT_HEADING_MODEL).reason, 'GYRO_BAD');
+});
+
+// ── v1.6.1: 브라우저 rotationRate 축 (규격·구현: alpha = x, beta = y, gamma = z, deg/s) ──
+import { rotationRateVec, DeviceMotionSource } from '../src/sensor/source';
+import { rotMat, matMul as mm, transpose as tp, RAD as R2D } from '../src/math/vec';
+import { rotVecOf } from '../src/sensor/heading';
+
+test('rotationRate: alpha=x, beta=y, gamma=z (규격 예: 평평한 휴대폰으로 오른쪽으로 돌면 gamma < 0)', () => {
+  assert.deepEqual(rotationRateVec({ alpha: 1, beta: 2, gamma: -3 }), [1, 2, -3]);
+  assert.equal(rotationRateVec({ alpha: null, beta: 0, gamma: 0 }), null);
+  assert.equal(rotationRateVec(null), null);
+});
+
+test('보정 180° 돌림을 실제 브라우저 이벤트 형식으로 넣어도 추적이 끊기지 않고 180°로 읽음', () => {
+  const tr = new HeadingTracker();
+  const src = new DeviceMotionSource();
+  let now = 0;
+  const realNow = performance.now.bind(performance);
+  (performance as any).now = () => now;
+  try {
+    src.onSample((a, t, w) => { const m = Math.hypot(...a); tr.update([a[0] / m, a[1] / m, a[2] / m], m / G0, w, t); });
+    const handler = (src as any).handler as (ev: any) => void;
+    const base = rotMat([1, 0, 0], 1 * DEG);
+    const pose = (T: number) => {
+      const k = Math.min(1, Math.max(0, (T - 1) / 2));
+      const s = 0.5 - 0.5 * Math.cos(Math.PI * k);
+      return mm(base, mm(rotMat([0, 1, 0], Math.sin(Math.PI * k) * 8 * DEG), rotMat([0, 0, 1], -180 * s * DEG)));
+    };
+    let a: HeadingSnap | null = null;
+    for (let T = 0; T <= 5; T += 1 / 60) {
+      now = 1000 + T * 1000;
+      const R = pose(T), e = 1e-4;
+      const w = rotVecOf(mm(tp(pose(T - e)), pose(T + e))).map((x) => (x / (2 * e)) * R2D);
+      handler({ accelerationIncludingGravity: { x: R[6] * G0, y: R[7] * G0, z: R[8] * G0 }, rotationRate: { alpha: w[0], beta: w[1], gamma: w[2] } });
+      if (T > 0.5 && !a) a = tr.snapshot();
+    }
+    const b = tr.snapshot();
+    assert.equal(b.chain, a!.chain, `끊김: ${tr.breakReason}`);
+    assert.ok(Math.abs(Math.abs(b.turnDeg - a!.turnDeg) - 180) < 3, `읽은 각 ${b.turnDeg - a!.turnDeg}`);
+  } finally {
+    (performance as any).now = realNow;
+  }
+});
+
+test('같은 시각에 몰려 온 샘플은 추적을 끊지 않음', () => {
+  const tr = new HeadingTracker();
+  tr.update([0, 0, 1], 1, [0, 0, 0], 1000);
+  tr.update([0, 0, 1], 1, [0, 0, 0], 1016);
+  const c = tr.snapshot().chain;
+  tr.update([0, 0, 1], 1, [0, 0, 0], 1016);
+  tr.update([0, 0, 1], 1, [0, 0, 0], 1032);
+  assert.equal(tr.snapshot().chain, c);
 });

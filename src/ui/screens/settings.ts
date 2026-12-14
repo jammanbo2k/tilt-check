@@ -2,7 +2,7 @@
 import { h, toast, field, numInput, numVal, fmt, ask, svg } from '../dom';
 import { screen, tabScreen, sensorGate } from '../layout';
 import { app, loadState, configureHeading } from '../state';
-import { HeadingSnap, headingDelta, headingErrorBoundDeg, wrap180, DEFAULT_HEADING_MODEL } from '../../sensor/heading';
+import { HeadingSnap, headingDelta, headingErrorBoundDeg, wrap180, DEFAULT_HEADING_MODEL, BREAK_REASON_LABEL } from '../../sensor/heading';
 import { pocketButton } from '../pocket';
 import { towerPlanSVG, towerPlacement, placementText, MEMBER_NAME } from '../../viz/tower';
 import { saveSettings, saveDevice, listHulls, listBlocks, invalidateSettings } from '../../db/repo';
@@ -337,7 +337,7 @@ export function diagScreen(): HTMLElement {
       n++;
       const t = performance.now();
       if (t - t0 > 500) {
-        out.textContent = `소스: ${sensors.isSim ? '시뮬레이터' : 'DeviceMotion'}\n샘플률: ${(n / ((t - t0) / 1000)).toFixed(0)} Hz\n축 부호: ${sensors.axisSign}\ng0: ${app.device?.g0.toFixed(3) ?? '-'}\nax ${a[0].toFixed(3)}  ay ${a[1].toFixed(3)}  az ${a[2].toFixed(3)}\n보정: ${app.cal ? `ox ${app.cal.ox.toFixed(3)}°, oy ${app.cal.oy.toFixed(3)}°` : '없음'}\n루트 좌표 검사: r(Y-)=${rootFrame('Y-').r.map((x) => x.toFixed(0)).join(',')}\n자이로: ${sensors.lastGyro ? sensors.lastGyro.map((x) => x.toFixed(2)).join('  ') : '없음'} · 바이어스 ${sensors.heading.bias.map((x) => (x * 57.2958).toFixed(3)).join(' ')}°/s · ${sensors.heading.still ? '정지' : '움직임'} · 끊김 ${sensors.heading.breaks}회`;
+        out.textContent = `소스: ${sensors.isSim ? '시뮬레이터' : 'DeviceMotion'}\n샘플률: ${(n / ((t - t0) / 1000)).toFixed(0)} Hz\n축 부호: ${sensors.axisSign}\ng0: ${app.device?.g0.toFixed(3) ?? '-'}\nax ${a[0].toFixed(3)}  ay ${a[1].toFixed(3)}  az ${a[2].toFixed(3)}\n보정: ${app.cal ? `ox ${app.cal.ox.toFixed(3)}°, oy ${app.cal.oy.toFixed(3)}°` : '없음'}\n루트 좌표 검사: r(Y-)=${rootFrame('Y-').r.map((x) => x.toFixed(0)).join(',')}\n자이로: ${sensors.lastGyro ? sensors.lastGyro.map((x) => x.toFixed(2)).join('  ') : '없음'} · 바이어스 ${sensors.heading.bias.map((x) => (x * 57.2958).toFixed(3)).join(' ')}°/s · ${sensors.heading.still ? '정지' : '움직임'} · 끊김 ${sensors.heading.breaks}회${sensors.heading.breakReason ? ` (마지막: ${BREAK_REASON_LABEL[sensors.heading.breakReason]})` : ''}`;
         n = 0; t0 = t;
       }
     });

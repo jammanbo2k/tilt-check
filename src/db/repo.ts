@@ -31,6 +31,11 @@ export async function getSettings(): Promise<Settings> {
     settingsCache.settingsVersion = 4;
     await put('kv', { key: 'settings', value: { ...settingsCache } });
   }
+  // v1.6.1: 자이로 축을 잘못 읽던 때 자동 판별·저장된 단위·부호·상태를 버리고 다시 확인
+  if (row && (row.value.settingsVersion ?? 1) < 5) {
+    Object.assign(settingsCache, { gyroUnitScale: Math.PI / 180, gyroSign: 1, gyroUnitLocked: false, gyroStatus: 'UNCHECKED', gyroCheckDeg: undefined, gyroCheckedAt: 0, settingsVersion: 5 });
+    await put('kv', { key: 'settings', value: { ...settingsCache } });
+  }
   return settingsCache;
 }
 /** 백업 복원 후 캐시 무효화 */

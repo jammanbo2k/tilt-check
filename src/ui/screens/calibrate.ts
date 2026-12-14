@@ -8,7 +8,8 @@ import { computeOffset } from '../../math/calibration';
 import { saveCalibration, saveSettings } from '../../db/repo';
 import { onLeave, go } from '../router';
 import { V3, DEG } from '../../math/vec';
-import { HeadingSnap } from '../../sensor/heading';
+import { HeadingSnap, BREAK_REASON_LABEL } from '../../sensor/heading';
+import { sensors } from '../../sensor/hub';
 import { configureHeading } from '../state';
 
 function rotPicto(deg: number): string {
@@ -73,7 +74,10 @@ export function calibrateScreen(): HTMLElement {
     const n = method === '2POS' ? 2 : 4;
     const ss = snaps.slice(0, n);
     if (ss.some((x) => !x) || ss[0]!.gyro === 'NONE') return h('tr', null, h('th', null, '자이로'), h('td', { class: 'warn-text' }, '값 없음 · 방향 이어받기를 쓸 수 없습니다'));
-    if (ss.some((x) => !x!.chain || x!.chain !== ss[0]!.chain)) return h('tr', null, h('th', null, '자이로 확인'), h('td', { class: 'warn-text' }, '도중에 끊겨 확인 못 함'));
+    if (ss.some((x) => !x!.chain || x!.chain !== ss[0]!.chain)) {
+      const why = sensors.heading.breakReason ? BREAK_REASON_LABEL[sensors.heading.breakReason] : '';
+      return h('tr', null, h('th', null, '자이로 확인'), h('td', { class: 'warn-text' }, `도중에 끊겨 확인 못 함${why ? ` (원인: ${why})` : ''}`));
+    }
     const expected = method === '2POS' ? 180 : 270;
     const read = Math.abs(ss[n - 1]!.turnDeg - ss[0]!.turnDeg);
     const s0 = app.settings;

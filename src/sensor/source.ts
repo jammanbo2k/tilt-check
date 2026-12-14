@@ -3,7 +3,7 @@ import { V3, M3, DEG, RAD, normalize, matVec, scale, add, rotFromTo, matMul, tra
 import { rotVecOf } from './heading';
 import { offsetMatrix } from '../math/calibration';
 
-/** a: accelerationIncludingGravity, w: rotationRate [x(beta), y(gamma), z(alpha)] 원시값 (없으면 null) */
+/** a: accelerationIncludingGravity, w: rotationRate 를 디바이스 [x, y, z] 축 순서로 (deg/s 원시값, 없으면 null) */
 export type SampleListener = (a: V3, t: number, w: V3 | null) => void;
 
 export interface SensorSource {
@@ -27,15 +27,25 @@ export async function requestMotionPermission(): Promise<'granted' | 'denied' | 
   return 'not-needed';
 }
 
+/**
+ * DeviceMotionEvent.rotationRate → 디바이스 축 [x, y, z].
+ * 규격과 Chrome·Safari·Firefox 구현 모두 alpha = x축, beta = y축, gamma = z축 회전 속도(deg/s).
+ * (deviceorientation 의 alpha = z축과 이름만 같고 축이 다르다. v1.4~v1.6은 이것을 z/x/y 로 잘못 읽어
+ *  실제 휴대폰에서 자세 추적이 깨지고 보정 때 '도중에 끊겨 확인 못 함'이 났다)
+ */
+export function rotationRateVec(r: { alpha: number | null; beta: number | null; gamma: number | null } | null | undefined): V3 | null {
+  if (!r || r.alpha == null || r.beta == null || r.gamma == null) return null;
+  const w: V3 = [r.alpha, r.beta, r.gamma];
+  return w.every((x) => Number.isFinite(x)) ? w : null;
+}
+
 export class DeviceMotionSource implements SensorSource {
   readonly kind = 'device' as const;
   private cb: SampleListener | null = null;
   private handler = (ev: DeviceMotionEvent) => {
     const a = ev.accelerationIncludingGravity;
     if (!a || a.x == null || a.y == null || a.z == null) return;
-    const r = ev.rotationRate;
-    const w: V3 | null = r && r.alpha != null && r.beta != null && r.gamma != null ? [r.beta, r.gamma, r.alpha] : null;
-    this.cb?.([a.x, a.y, a.z], performance.now(), w);
+    this.cb?.([a.x, a.y, a.z], performance.now(), rotationRateVec(ev.rotationRate));
   };
   async start() {
     if (!('DeviceMotionEvent' in globalThis)) throw new Error('이 기기/브라우저는 DeviceMotion을 지원하지 않습니다.');
@@ -181,6 +191,8 @@ export class SimulatorSource implements SensorSource {
       w = [0, 1, 2].map((i) => (wobRate ? (wobRate[i] / (2 * eps / 1000)) + slew[i] / dt : rel[i] / dt) * RAD + s.gyroBias[i] + gauss() * n) as V3;
       if (s.gyroRad) w = scale(w, DEG);
       if (s.gyroInvert) w = scale(w, -1);
+      // 실제 브라우저와 같은 이벤트 형식(alpha = x, beta = y, gamma = z)으로 만들어 같은 변환을 거친다
+      w = rotationRateVec({ alpha: w[0], beta: w[1], gamma: w[2] });
     }
     this.prevR = R;
     this.prevPose = { ...this.cur };

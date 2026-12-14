@@ -43,7 +43,7 @@ class SensorHub {
       for (const s of this.subs) s(v, t);
     });
     // 화면이 꺼지거나 다른 앱으로 가면 방향 추적이 끊긴다
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.heading.breakChain(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.heading.breakChain('HIDDEN'); });
     await this.source.start();
     this.running = true;
   }
@@ -51,12 +51,12 @@ class SensorHub {
   stop() {
     this.source?.stop();
     this.running = false;
-    this.heading.breakChain();
+    this.heading.breakChain('STOP');
   }
 
   /** 축 부호를 바꾸면 자세 추적을 새로 시작 */
   setAxisSign(sign: 1 | -1) {
-    if (sign !== this.axisSign) this.heading.breakChain();
+    if (sign !== this.axisSign) this.heading.breakChain('AXIS');
     this.axisSign = sign;
   }
 

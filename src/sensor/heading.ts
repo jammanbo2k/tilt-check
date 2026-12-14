@@ -141,6 +141,19 @@ export function yawAlignedRef(uRef: V3, uTgt: V3, dPsiDeg: number): V3 {
 
 export interface UnitGuess { scale: number; sign: 1 | -1 }
 
+export type BreakReason = 'GAP' | 'CLOCK' | 'HIDDEN' | 'NO_GYRO' | 'DISAGREE' | 'UNIT' | 'AXIS' | 'STOP' | 'OTHER';
+export const BREAK_REASON_LABEL: Record<BreakReason, string> = {
+  GAP: '센서 값이 0.3초 넘게 멈춤',
+  CLOCK: '센서 시각이 거꾸로 감',
+  HIDDEN: '화면이 꺼졌거나 다른 앱으로 감',
+  NO_GYRO: '자이로 값이 빠짐',
+  DISAGREE: '자이로 자세와 가속도 자세가 어긋남',
+  UNIT: '자이로 단위·부호가 바뀜',
+  AXIS: '가속도 축 부호가 바뀜',
+  STOP: '센서가 꺼짐',
+  OTHER: '기타',
+};
+
 /** 자이로 방향 추적기 */
 export class HeadingTracker {
   // 원시 rotationRate → rad/s 변환 (W3C 규격은 deg/s, 오른손 법칙)
@@ -179,14 +192,23 @@ export class HeadingTracker {
 
   /** 단위·부호를 이미 확인한 기기면 고정 */
   setUnit(g: UnitGuess, locked: boolean) {
-    if (g.scale !== this.unitScale || g.sign !== this.sign) this.breakChain();
+    if (g.scale !== this.unitScale || g.sign !== this.sign) this.breakChain('UNIT');
     this.unitScale = g.scale;
     this.sign = g.sign;
     this.unitLocked = locked;
   }
 
-  breakChain() {
-    if (this.q) this.breaks++;
+  /** 마지막으로 추적이 끊긴 이유와 시각 (진단용) */
+  breakReason: BreakReason | '' = '';
+  breakAt = 0;
+  private noteBreak(r: BreakReason) {
+    this.breaks++;
+    this.breakReason = r;
+    this.breakAt = this.lastT;
+  }
+
+  breakChain(reason: BreakReason = 'OTHER') {
+    if (this.q) this.noteBreak(reason);
     this.q = null;
     this.chain = '';
   }
@@ -217,7 +239,7 @@ export class HeadingTracker {
   update(up: V3, magRatio: number, w: V3 | null, t: number) {
     if (!w || !w.every((x) => Number.isFinite(x))) {
       this.hasGyro = false;
-      this.breakChain();
+      this.breakChain('NO_GYRO');
       this.lastT = t;
       return;
     }
@@ -225,7 +247,9 @@ export class HeadingTracker {
     const dt = (t - this.lastT) / 1000;
     this.lastT = t;
     const quasi = Math.abs(magRatio - 1) < 0.03;
+    if (this.q && dt <= 0 && dt > -0.001) return; // 같은 시각에 몰려 온 샘플(타이머 정밀도)은 건너뜀
     if (!this.q || !(dt > 0) || dt > 0.3) {
+      if (this.q) this.noteBreak(dt > 0.3 ? 'GAP' : 'CLOCK');
       this.init(up, t);
       this.uPrev = up;
       this.prevQuasi = quasi;
@@ -276,7 +300,7 @@ export class HeadingTracker {
     // 자세 필터가 가속도와 1초 넘게 20° 이상 어긋나면 추적이 깨진 것 → 새 구간
     this.disagreeFor = quasi && angleBetweenDeg(up, uP) > 20 ? this.disagreeFor + dt : 0;
     if (this.disagreeFor > 1) {
-      this.breaks++;
+      this.noteBreak('DISAGREE');
       this.init(up, t);
       this.uPrev = up;
       return;
@@ -326,14 +350,11 @@ export class HeadingTracker {
       if (g.scale !== this.unitScale || g.sign !== this.sign) {
         this.unitScale = g.scale;
         this.sign = g.sign;
-        this.breakChain();
+        this.breakChain('UNIT');
       }
       this.onUnitDetected?.(g);
-    } else if (this.regRot > 12) {
-      // 많이 움직였는데도 맞는 후보가 없음 → 자이로 값을 믿을 수 없음
-      this.status = 'BAD';
-      this.unitLocked = true;
     }
+    // 맞는 후보가 없으면 판단을 미룬다. 자이로 불량 판정은 보정 때 180° 돌림 확인으로만 한다
   }
 
   get unitGuessK(): number { return this.regDen ? this.regNum / this.regDen : NaN; }
