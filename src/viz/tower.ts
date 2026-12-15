@@ -1,4 +1,4 @@
-// 타워 브라켓 위 휴대폰 배치 (§17) — 회사 표준 정렬(밀착 변)과 루트변에서 계산
+// 브라켓 위 휴대폰 배치 (§17) — 회사 표준 정렬(밀착 변)과 루트변에서 계산
 //
 // 평면 좌표 (a, b) [mm]: a = 루트를 따라(+r), b = 루트에서 바깥쪽으로(+h).
 //   루트(외판 접합) b = 0,  ② 수직판 a = 0 (b: 0 → 바깥쪽 끝),  ③ 브라켓 b = H/2.
@@ -78,7 +78,7 @@ export function placementText(pl: TowerPlacement, labels?: { labelPlus: string; 
 }
 
 /**
- * 위에서 본 타워 브라켓 평면도 (외판 위, 바깥쪽 끝 아래 — 바깥쪽에서 외판을 바라보는 방향).
+ * 위에서 본 브라켓 평면도 (외판 위, 바깥쪽 끝 아래 — 바깥쪽에서 외판을 바라보는 방향).
  * 설정의 회사 표준 정렬 미리보기용.
  */
 export function towerPlanSVG(align: AlignCode, edge: RootEdge, labels: { labelPlus: string; labelMinus: string }, opts: { size?: number; edgeName?: string } = {}): string {
@@ -107,7 +107,7 @@ export function towerPlanSVG(align: AlignCode, edge: RootEdge, labels: { labelPl
   const shell = Array.from({ length: 13 }, (_, i) => { const a = -L / 2 - 30 + (i * (L + 60)) / 12; return pt(a, -0.0004 * a * a - 6); }).join(' ');
   const plusX = X(L / 2), minusX = X(-L / 2);
   const size = opts.size ?? 260;
-  return `<svg viewBox="0 0 300 300" width="${size}" height="${size}" class="tower-plan" role="img" aria-label="타워 브라켓 평면도: ${placementText(pl, labels).short}">
+  return `<svg viewBox="0 0 300 300" width="${size}" height="${size}" class="tower-plan" role="img" aria-label="브라켓 평면도: ${placementText(pl, labels).short}">
   <defs><pattern id="tp-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#9aa6b2" stroke-width="1.4"/></pattern></defs>
   <polygon points="${pt(-L / 2 - 30, -46)} ${pt(L / 2 + 30, -46)} ${pt(L / 2 + 30, -0.0004 * (L / 2 + 30) ** 2 - 6)} ${pt(-L / 2 - 30, -0.0004 * (L / 2 + 30) ** 2 - 6)}" fill="url(#tp-hatch)" opacity=".7"/>
   <polyline points="${shell}" fill="none" stroke="#7d8a97" stroke-width="3"/>

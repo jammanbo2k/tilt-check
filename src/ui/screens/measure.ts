@@ -4,10 +4,10 @@ import { screen, sensorGate, statusChips, badge } from '../layout';
 import { app, calStatus, ageText } from '../state';
 import { captureWidget } from '../capture';
 import { getPiece, piecePath, pathLabel, latestRef, measurementsOf, addMeasurement, getCalibration } from '../../db/repo';
-import { MeasPoint, MeasurementKind, KIND_LABEL, StoredResult, Piece, Measurement, CODE_LABEL } from '../../db/types';
+import { MeasPoint, MeasurementKind, KIND_LABEL, StoredResult, Piece, Measurement, CODE_LABEL, BRACKET_DIMS, type BracketType } from '../../db/types';
 import { deviceToPiece, pieceToDevice } from '../../math/frames';
 import { HeadingSnap, headingDelta, yawAlignedRef, HeadingDelta } from '../../sensor/heading';
-import { averagePoints, evaluate, pieceAngles, alignSensitivityDeg, GuideTerms } from '../../math/compare';
+import { averagePoints, evaluate, pieceAngles, alignSensitivityDeg, GuideTerms, mmText } from '../../math/compare';
 import { referenceGuideSVG, targetGuideSVG } from '../../viz/guides';
 import { ALIGN_LABEL } from '../../math/frames';
 import { angleBetweenDeg, V3 } from '../../math/vec';
@@ -22,7 +22,7 @@ export { thetaText };
 import { sensors } from '../../sensor/hub';
 import { SampleWindow } from '../../sensor/filter';
 
-/** 타워 브라켓 수평판 기준 현장 용어 (+n = 수직판이 선 쪽 = 위) */
+/** 브라켓 수평판 기준 현장 용어 (+n = 수직판이 선 쪽 = 위) */
 export const TOWER_TERMS: GuideTerms = {
   top: '바깥쪽 끝', up: '위로', down: '아래로', upVerb: '올리세요', downVerb: '내리세요',
   hingeLead: '수평판 ', twistLead: '수평판 ',
@@ -32,7 +32,7 @@ export const TOWER_TERMS: GuideTerms = {
 };
 
 /** 부재 안내 도면 + 한 줄 지시 */
-/** 부재 배치 안내 그림 + 문구. 대상(타워 브라켓)은 정렬 변·루트변으로 휴대폰 위치를 계산 (§17) */
+/** 부재 배치 안내 그림 + 문구. 대상(브라켓)은 정렬 변·루트변으로 휴대폰 위치를 계산 (§17) */
 export function memberGuide(role: 'REFERENCE' | 'TARGET', align: Piece['alignCode'], compact = false, rootEdge: RootEdge = app.settings.standardRootEdge): HTMLElement {
   const edge = ALIGN_LABEL[align].replace('휴대폰 ', '');
   const touch = h('span', { class: 'touch' }, `${edge}(빨간 변)`);
@@ -52,8 +52,8 @@ export function memberGuide(role: 'REFERENCE' | 'TARGET', align: Piece['alignCod
  * 두 측정이 같은 자이로 추적 구간이면 기준값을 대상과 같은 방위로 돌려 비교하고,
  * 아니면 기울기 크기만으로 범위 판정한다.
  */
-export function evaluateFor(p: Piece, ref: Measurement, uPiece: V3, snap?: HeadingSnap): StoredResult {
-  const tolA = p.toleranceAngleDeg ?? app.settings.tolAngleDeg;
+export function evaluateFor(p: Piece, ref: Measurement, uPiece: V3, snap?: HeadingSnap, bracketType: BracketType | undefined = p.bracketType, tolOverrideDeg?: number): StoredResult {
+  const tolA = tolOverrideDeg ?? p.toleranceAngleDeg ?? app.settings.tolAngleDeg;
   const tolT = p.normalMemberLengthMm ? p.toleranceTipMm ?? app.settings.tolTipMm : undefined;
   const hd: HeadingDelta = headingDelta(ref.heading, snap, app.settings.headingModel);
   let uRef = ref.uPiece;
@@ -66,6 +66,9 @@ export function evaluateFor(p: Piece, ref: Measurement, uPiece: V3, snap?: Headi
     uRef, uTgt: uPiece, tolAngleDeg: tolA, root: p.root!, sigmaThr: app.settings.sigmaThr,
     normalLengthMm: p.normalMemberLengthMm, tolTipMm: tolT, terms: TOWER_TERMS,
     heading: { known: hd.known, uncDeg: hd.uncDeg },
+    // 타입을 골랐으면 수정 안내를 모서리 이동량 1 mm 단위로 (§20)
+    guideMm: bracketType ? { depthMm: BRACKET_DIMS[bracketType].depthMm, rootLenMm: BRACKET_DIMS[bracketType].rootLenMm, stepMm: 1 } : undefined,
+    largeAngleDeg: Math.max(3, 2 * tolA),
   });
   return { ...e, tolAngleDeg: tolA, tolTipMm: tolT, heading: hd };
 }
@@ -194,7 +197,8 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
         go(hash);
         // 합격일 때만 3초 보여 준 뒤 주머니 모드 (다음 PIECE로 이동). 수정 필요·판정 불가면
         // 휴대폰이 아직 브라켓 위에 있을 때 수정 가이드를 바로 보고 맞춰야 하므로 화면을 그대로 둔다 (§18)
-        if (s.autoPocket && result?.pass) setTimeout(() => { toast('합격 · 3초 뒤 주머니 모드 (화면을 누르면 그대로)', 'info', 2800); schedulePocket(3000, hash); }, 150);
+        // 타입을 아직 안 골랐으면 결과 화면에서 고른 뒤에 넘어간다 (§20)
+        if (s.autoPocket && result?.pass && p.bracketType) setTimeout(() => { toast('합격 · 3초 뒤 주머니 모드 (화면을 누르면 그대로)', 'info', 2800); schedulePocket(3000, hash); }, 150);
       }
     } catch (e: any) {
       toast(String(e?.message ?? e), 'err');
@@ -252,7 +256,7 @@ export async function liveScreen(params: Record<string, string>): Promise<HTMLEl
   let last = 0;
   let unsub: (() => void) | null = null;
   onLeave(() => { unsub?.(); keepAwake(false); });
-  const amount = (x: { mainMm?: number; mainDeg: number }) => (x.mainMm !== undefined ? `${fmt(x.mainMm, 1)} mm` : `${fmt(x.mainDeg, 2)}°`);
+  const amount = (x: { mainMm?: number; mainDeg: number }) => (x.mainMm !== undefined ? mmText(x.mainMm, 1) : `${fmt(x.mainDeg, 2)}°`);
 
   const start = () => {
     keepAwake(true);

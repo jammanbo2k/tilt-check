@@ -1,12 +1,12 @@
 // 내보내기: XLSX(jszip로 직접 생성) / CSV / JSON 백업·복원
 import JSZip from 'jszip';
 import { getAll, put, clearAll } from '../db/idb';
-import { Hull, Block, Piece, Measurement, Calibration, Device, Attachment, KIND_LABEL, CODE_LABEL, QUALITY_FLAG_LABEL } from '../db/types';
+import { Hull, Block, Piece, Measurement, Calibration, Device, Attachment, KIND_LABEL, CODE_LABEL, QUALITY_FLAG_LABEL, BRACKET_DIMS } from '../db/types';
 
 export interface ExportScope { hullId?: string; blockId?: string; from?: number; to?: number }
 
 export const EXPORT_HEADERS = [
-  '호선', '블록', 'PIECE', '역할', '기준 PIECE', '측정 종류', '측정 일시', '판정', '분류',
+  '호선', '블록', 'PIECE', '역할', '타입', '기준 PIECE', '측정 종류', '측정 일시', '판정', '분류',
   'θ(°)', 'ΔX(°)', 'ΔY(°)', '끝단 변위(mm)', '경첩 수정(°)', '비틀기 수정(°)', '판 상단 이동(mm)',
   '루트 끝 이동(mm)', '마킹 이탈(mm)', '예상 갭(mm)', '면 기울기 α(°)', '자세 드리프트(°)', '다점 편차(°)',
   '허용 각도(°)', '허용 끝단(mm)', '품질 플래그', '기기', '장착 프로파일', '보정 일시', '측정자', '가이드', '최신 측정', '방향', '방향 차이(°)', '방향 오차(°)', '판정 오차(°)', 'θ 하한(°)', 'θ 상한(°)', '측정 ID', '동기화',
@@ -39,7 +39,7 @@ export async function buildRows(scope: ExportScope = {}): Promise<(string | numb
     const res = m.result;
     const cal = m.calibrationId ? C.get(m.calibrationId) : undefined;
     rows.push([
-      h.hullNo, b.blockNo, p.pieceNo, p.role === 'REFERENCE' ? '기준' : '대상', ref?.pieceNo ?? '',
+      h.hullNo, b.blockNo, p.pieceNo, p.role === 'REFERENCE' ? '기준' : '대상', p.bracketType ? BRACKET_DIMS[p.bracketType].code : '', ref?.pieceNo ?? '',
       KIND_LABEL[m.kind], fmtDate(m.createdAt),
       res ? (res.pass ? '합격' : res.undetermined ? '판정 불가' : '불합격') : '',
       res ? res.codes.map((c) => CODE_LABEL[c] ?? c).join(', ') : '',

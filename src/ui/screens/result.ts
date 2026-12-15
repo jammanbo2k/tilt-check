@@ -1,16 +1,17 @@
 // 판정 결과·수정 가이드 (각도·방향 중심)
 import { h, fmt, toast } from '../dom';
 import { screen, badge, emphasize } from '../layout';
-import { TOWER_TERMS, HEADING_REASON } from './measure';
+import { TOWER_TERMS, HEADING_REASON, evaluateFor } from './measure';
+import { schedulePocket } from '../pocket';
 import { verdictOf, VERDICT_LABEL, thetaText } from '../verdict';
 import { app, ageText } from '../state';
-import { getMeasurement, getPiece, piecePath, pathLabel, attachmentsOf, addAttachment } from '../../db/repo';
-import { CODE_LABEL, KIND_LABEL, QUALITY_FLAG_LABEL } from '../../db/types';
+import { getMeasurement, getPiece, piecePath, pathLabel, attachmentsOf, addAttachment, savePiece, saveSettings, updateMeasurementResult } from '../../db/repo';
+import { CODE_LABEL, KIND_LABEL, QUALITY_FLAG_LABEL, BRACKET_DIMS, type BracketType } from '../../db/types';
 import { alignSensitivityDeg } from '../../math/compare';
 import { guideViewer } from '../../viz/guide';
 import { onLeave, go } from '../router';
 
-export async function resultScreen(params: Record<string, string>): Promise<HTMLElement> {
+export async function resultScreen(params: Record<string, string>, query?: URLSearchParams): Promise<HTMLElement> {
   const m = await getMeasurement(params.id);
   if (!m) throw new Error('측정 기록을 찾을 수 없습니다.');
   const p = await getPiece(m.pieceId);
@@ -49,7 +50,36 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
   }
 
   const r = m.result;
-  const root = p.root!;
+  // 브라켓 타입 (§20, 타워브라켓 T.BKT. / 지주브라켓 S.BKT.): PIECE마다 처음 한 번 고르고, 다시 잴 때는 기억. 고르면 수정 안내를 mm로 다시 계산
+  const bt = p.bracketType;
+  const root = bt ? { ...p.root!, lengthMm: BRACKET_DIMS[bt].rootLenMm, heightMm: BRACKET_DIMS[bt].depthMm } : p.root!;
+  const choose = async (t: BracketType) => {
+    p.bracketType = t;
+    await savePiece(p);
+    await saveSettings({ lastBracketType: t });
+    const ref = m.refMeasurementId ? await getMeasurement(m.refMeasurementId) : undefined;
+    if (ref) await updateMeasurementResult(m.id, evaluateFor(p, ref, m.uPiece, m.heading, t, r.tolAngleDeg));
+    go(`#/result/${m.id}${r.pass && app.settings.autoPocket ? '?pk=1' : ''}`);
+  };
+  const typeBtn = (t: BracketType) => {
+    const d = BRACKET_DIMS[t];
+    const last = app.settings.lastBracketType === t;
+    return h('button', { class: `type-btn${last ? ' suggest' : ''}`, onclick: () => void choose(t) },
+      h('b', null, d.code), h('strong', null, d.name), h('span', null, `수평판 ${d.rootLenMm}×${d.depthMm}×${d.tMm}t`), last ? h('small', null, '직전 선택') : null);
+  };
+  const typePicker = () => h('div', { class: 'card type-card' },
+    h('h3', null, '브라켓 타입을 고르세요'),
+    h('p', { class: 'hint' }, r.pass
+      ? '기록에 남깁니다. 이 PIECE를 다시 잴 때는 묻지 않습니다.'
+      : '고르면 수정 안내가 모서리 이동량(mm)으로 나옵니다. 이 PIECE를 다시 잴 때는 묻지 않습니다.'),
+    h('div', { class: 'type-row' }, typeBtn('TB'), typeBtn('SB')));
+  const needType = p.role === 'TARGET' && !bt;
+  const typeArea = h('div', null);
+  if (needType) typeArea.append(typePicker());
+  else if (bt) typeArea.append(h('div', { class: 'type-chip' }, h('span', null, BRACKET_DIMS[bt].label),
+    h('button', { class: 'btn small', onclick: () => typeArea.replaceChildren(typePicker()) }, '바꾸기')));
+  // 타입을 고른 직후, 합격이면 3초 뒤 주머니 모드
+  if (query?.get('pk') === '1' && r.pass) schedulePocket(3000, location.hash);
   const heavy = r.codes.includes('REMARK') || r.codes.includes('TRIM');
   const v = verdictOf(r);
   const hd = r.heading;
@@ -97,7 +127,7 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
       h('p', { class: 'hint live-hint' }, '휴대폰을 수평판에 올려 둔 채 「실시간 맞춤」을 누르고 맞추세요. 허용 범위에 들어오면 화면이 초록으로 바뀝니다.'),
       viewer.el);
   };
-  const canGuide = !r.pass && r.steps.length > 0 && hd?.known !== false;
+  const canGuide = !r.pass && r.steps.length > 0 && hd?.known !== false && !needType;
   if (canGuide) {
     if (heavy) {
       guideCard.append(h('div', { class: 'stopbox' }, h('div', { class: 'stop-ico' }, '⛔'),
@@ -121,6 +151,7 @@ export async function resultScreen(params: Record<string, string>): Promise<HTML
     flagsEl);
 
   return screen(`${p.pieceNo}  ${pp.block.blockNo}`, back, meta, verdict,
+    typeArea,
     headingCard,
     canGuide ? guideCard : null,
     info,

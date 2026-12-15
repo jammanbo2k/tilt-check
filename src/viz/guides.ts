@@ -141,13 +141,13 @@ export function referenceGuideSVG(align: AlignCode = 'TOP'): string {
 
 // ───────────────── 3) 측정 부재 ─────────────────
 /**
- * 타워 브라켓 (도면 ISO 뷰 기준)
+ * 브라켓 (도면 ISO 뷰 기준 — 타워브라켓 T.BKT.·지주브라켓 S.BKT. 공통 형상)
  *  ① 수평판: 400×400 정사각판, 한 변(루트)이 외판에 붙음 — 측정면
  *  ② 수직판: 외판에 직각인 큰 삼각판. 뒤쪽 긴 변이 외판에 붙고, 외판 쪽 아래 모서리에 스캘럽
  *  ③ 브라켓: 외판과 나란한 삼각판. 수평판 가운데(외판에서 200)에서 ②와 십자로 교차
  * 휴대폰은 외판 반대쪽 칸에 놓고, 정렬 변을 ③ 브라켓에 붙인다.
  */
-/** 실물 평면 배치(타워 좌표)대로 휴대폰을 그림. M: 실물 (a, b, z) → 등각 좌표 */
+/** 실물 평면 배치(브라켓 좌표)대로 휴대폰을 그림. M: 실물 (a, b, z) → 등각 좌표 */
 function phoneAtPlan(g: Iso, M: (a: number, b: number, z: number) => P3, pl: TowerPlacement, z: number): P3 {
   const W = PHONE_HALF_W, L = PHONE_HALF_L, T = 8;
   const at = (s1: number, t1: number, zz: number): P3 => M(pl.c[0] + pl.u[0] * s1 + pl.v[0] * t1, pl.c[1] + pl.u[1] * s1 + pl.v[1] * t1, zz);
@@ -179,7 +179,7 @@ function phoneAtPlan(g: Iso, M: (a: number, b: number, z: number) => P3, pl: Tow
 }
 
 /**
- * 측정 부재: 타워 브라켓. 휴대폰 위치·방향·밀착 변은 회사 표준 정렬과 루트변으로 계산 (§17).
+ * 측정 부재: 브라켓. 휴대폰 위치·방향·밀착 변은 회사 표준 정렬과 루트변으로 계산 (§17).
  * 실물 좌표 (a = +r, b = 바깥쪽) → 등각: 휴대폰이 −r 쪽이면 x = xc − a (왼손계 보정),
  * +r 쪽이면 x = xc + a 로 그리고 화면을 좌우 반전 — 어느 쪽이든 휴대폰이 ② 앞쪽에 보인다.
  */
@@ -228,7 +228,7 @@ export function targetGuideSVG(align: AlignCode = 'TOP', edge: RootEdge = 'Y+'):
   g.label([x0 + S - 50, ys(x0 + S - 50), zP], '루트 (외판 접합)', 40, 60, 'g-lbl g-lbl-root');
   g.label([x0 - 40, ys(x0 - 40), zP + 420], '외판', -10, -10);
   g.label([xc, y0 + 10, zP + 12], '스캘럽', 70, -30, 'g-lbl g-lbl-sub');
-  return g.svg('g-tgt', `측정 부재: 타워 브라켓의 ① 수평판. ${placementText(pl).short}`);
+  return g.svg('g-tgt', `측정 부재: 브라켓의 ① 수평판. ${placementText(pl).short}`);
 }
 
 // ───────────────── 1) 휴대폰 케이스 ─────────────────

@@ -13,7 +13,7 @@ export async function getSettings(): Promise<Settings> {
   if (settingsCache) return settingsCache;
   const row = await get<{ key: string; value: Settings }>('kv', 'settings');
   settingsCache = { ...DEFAULT_SETTINGS, ...(row?.value ?? {}) };
-  // v1.2 이전 저장값 이전: 타워 브라켓 형상 확정으로 표준 루트변을 '부재 너머 변'으로
+  // v1.2 이전 저장값 이전: 브라켓 형상 확정으로 표준 루트변을 '부재 너머 변'으로
   if (row && (row.value.settingsVersion ?? 1) < 2) {
     settingsCache.standardRootEdge = 'Y+';
     settingsCache.settingsVersion = 2;
@@ -32,8 +32,16 @@ export async function getSettings(): Promise<Settings> {
     await put('kv', { key: 'settings', value: { ...settingsCache } });
   }
   // v1.6.1: 자이로 축을 잘못 읽던 때 자동 판별·저장된 단위·부호·상태를 버리고 다시 확인
+  // v1.8: 판정 허용 3°, 흔들림 1°, 평균 오차 0.05° — 모든 휴대폰
+  if (row && (row.value.settingsVersion ?? 1) < 6) {
+    Object.assign(settingsCache, { tolAngleDeg: 3, motionThrDeg: 1, semThrDeg: 0.05 });
+  }
   if (row && (row.value.settingsVersion ?? 1) < 5) {
     Object.assign(settingsCache, { gyroUnitScale: Math.PI / 180, gyroSign: 1, gyroUnitLocked: false, gyroStatus: 'UNCHECKED', gyroCheckDeg: undefined, gyroCheckedAt: 0, settingsVersion: 5 });
+    await put('kv', { key: 'settings', value: { ...settingsCache } });
+  }
+  if (row && (row.value.settingsVersion ?? 1) < 6) {
+    settingsCache.settingsVersion = 6;
     await put('kv', { key: 'settings', value: { ...settingsCache } });
   }
   return settingsCache;
@@ -149,6 +157,16 @@ export async function addMeasurement(m: Omit<Measurement, 'id' | 'createdAt' | '
   return meas;
 }
 export const getMeasurement = (id: string) => get<Measurement>('measurements', id);
+/** 측정 결과만 바꿔 저장 (타입 선택 후 mm 안내로 다시 계산할 때) */
+export async function updateMeasurementResult(id: string, result: Measurement['result']): Promise<Measurement | undefined> {
+  const m = await getMeasurement(id);
+  if (!m) return undefined;
+  m.result = result;
+  m.syncState = 'PENDING';
+  await put('measurements', m);
+  await enqueue('measurement', m.id, m, Date.now());
+  return m;
+}
 export async function measurementsOf(pieceId: string): Promise<Measurement[]> {
   const all = await byIndex<Measurement>('measurements', 'pieceId', pieceId);
   return all.sort((a, b) => a.createdAt - b.createdAt);

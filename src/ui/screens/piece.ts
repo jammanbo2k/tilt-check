@@ -3,6 +3,7 @@ import { h, toast, field, svg, fmt } from '../dom';
 import { screen, tabScreen, badge } from '../layout';
 import { linkLine } from '../headingStatus';
 import { pocketButton } from '../pocket';
+import { BRACKET_DIMS } from '../../db/types';
 import { verdictOf, VERDICT_LABEL, VERDICT_BADGE, VERDICT_ICO, VERDICT_CLS, thetaText } from '../verdict';
 import { app, ageText } from '../state';
 import {
@@ -145,7 +146,7 @@ export async function targetEntry(): Promise<HTMLElement> {
     const last = (await measurementsOf(t.id)).filter((m) => m.result).pop();
     return h('a', { class: 'res-row', href: last ? `#/result/${last.id}` : `#/measure/${t.id}` },
       h('span', { class: `res-ico ${!last ? 'r' : VERDICT_CLS[verdictOf(last.result!)]}` }, !last ? '·' : VERDICT_ICO[verdictOf(last.result!)]),
-      h('div', null, h('b', null, t.pieceNo), h('span', { class: 'when' }, last ? ageText(Date.now() - last.createdAt) : '측정 전')),
+      h('div', null, h('b', null, t.pieceNo, t.bracketType ? h('span', { class: 'type-tag' }, BRACKET_DIMS[t.bracketType].code) : null), h('span', { class: 'when' }, last ? ageText(Date.now() - last.createdAt) : '측정 전')),
       h('div', { class: 'val' }, last ? thetaText(last.result!) : '', h('small', null, !last ? '' : VERDICT_LABEL[verdictOf(last.result!)])));
   }));
   return tabScreen('target', '대상 측정', {}, blockCard(blockLabel, '#/target'),

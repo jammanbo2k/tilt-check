@@ -139,7 +139,7 @@ async def main():
 
         # S0 표지
         r.start('s00')
-        await r.caption('사용 안내', '', 'TILT CHECK', '휴대폰 기울기 센서로<br>타워 브라켓 수평판이<br>기준 부재와 평행한지 확인합니다', -1, True)
+        await r.caption('사용 안내', '', 'TILT CHECK', '휴대폰 기울기 센서로<br>브라켓 수평판이<br>기준 부재와 평행한지 확인합니다', -1, True)
         for i in range(18):
             await page.evaluate('(a) => studio.fade(a)', 1 - (i + 1) / 18)
             await r.tick()
@@ -207,7 +207,7 @@ async def main():
 
         # S6 PIECE 측정
         r.start('s06')
-        await r.caption('PIECE마다', '6 / 9', 'PIECE 번호만 입력', '번호를 넣고 측정 시작. 타워 브라켓 ① 수평판의<br>바깥쪽 칸에 놓고 윗변을 <em>③ 브라켓</em>에 붙입니다.', 3)
+        await r.caption('PIECE마다', '6 / 9', 'PIECE 번호만 입력', '번호를 넣고 측정 시작. 브라켓 ① 수평판의<br>바깥쪽 칸에 놓고 윗변을 <em>③ 브라켓</em>에 붙입니다.', 3)
         await r.sim('s.fineAX = -0.45; s.fineAY = 0.18;')
         await r.hold(0.6)
         await r.type('input.piece-input', 'T-001', per=4)

@@ -1,6 +1,6 @@
 // 수정 가이드 3D 장면 + 2D 대체 뷰 + 뷰어 컴포넌트
 import { V3, DEG, add, scale, sub, normalize, rotateAbout, rotate, cross, norm } from '../math/vec';
-import { rootFrame, RootInfo, ResultCode, GuideTerms } from '../math/compare';
+import { rootFrame, RootInfo, ResultCode, GuideTerms, mmText } from '../math/compare';
 import { AlignCode, deviceToPiece } from '../math/frames';
 import { towerPlacement, TowerPlacement, PHONE_HALF_W, PHONE_HALF_L, TOWER_T } from './tower';
 import { Scene, Camera, render } from './r3d';
@@ -36,7 +36,8 @@ const COL = {
 };
 const n: V3 = [0, 0, 1];
 const f1 = (x: number) => (Math.abs(x) < 0.05 ? '0.0' : x.toFixed(1));
-const amt = (mm: number | undefined, deg: number) => (mm !== undefined ? `${f1(mm)} mm` : `${Math.abs(deg).toFixed(2)}°`);
+// mm 안내는 1 mm 단위 (§20)
+const amt = (mm: number | undefined, deg: number) => (mm !== undefined ? mmText(mm, 1) : `${Math.abs(deg).toFixed(2)}°`);
 
 export function exaggeration(p: GuideParams): number {
   const m = Math.max(Math.abs(p.cRootDeg), Math.abs(p.cTwistDeg));
@@ -61,7 +62,7 @@ function geometry(p: GuideParams): Geo {
   const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
   const extX = Math.max(...xs) - Math.min(...xs), extY = Math.max(...ys) - Math.min(...ys);
   const cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
-  // normal 부재 = 루트 반대쪽 변(h = H)에 선 수직판 (타워 브라켓 표준)
+  // normal 부재 = 루트 반대쪽 변(h = H)에 선 수직판 (브라켓 표준)
   const memT = Math.max(8, Math.min(Lr, H) * 0.03);
   const foot: V3 = add(scale(hh, H - memT / 2), [0, 0, 0]);
   const footHalf: V3 = scale(r, Lr * 0.48);
@@ -420,7 +421,7 @@ function supportsCanvas(): boolean {
 
 export { norm };
 
-// ───────────── 타워 브라켓 전용 장면 (① 수평판 + ② 수직판 + ③ 브라켓) ─────────────
+// ───────────── 브라켓 전용 장면 (① 수평판 + ② 수직판 + ③ 브라켓) ─────────────
 interface TowerGeo {
   r: V3; hh: V3; L: number; H: number; H2: number; H3: number; hb: number; T: number;
   P: (a: number, b: number, z: number) => V3;

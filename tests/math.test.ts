@@ -254,7 +254,7 @@ test('루트 끝 이름 자동: 윗변 밀착 + 루트=휴대폰 쪽 변이면 +
   assert.equal(l.labelPlus, '휴대폰 윗변 쪽');
 });
 
-test('현장 용어(타워 브라켓): 올리세요/내리세요 문장과 을/를', () => {
+test('현장 용어(브라켓): 올리세요/내리세요 문장과 을/를', () => {
   const terms = { top: '수직판 쪽 끝', up: '위로', down: '아래로', upVerb: '올리세요', downVerb: '내리세요', hingeLead: '수평판의 ', twistLead: '수평판 ', note: '루트 확인' };
   const root = { edge: 'Y-' as const, labelPlus: '오른쪽', labelMinus: '왼쪽' };
   const base = rotMat([1, 0, 0], 10 * DEG);
@@ -268,7 +268,7 @@ test('현장 용어(타워 브라켓): 올리세요/내리세요 문장과 을/�
   assert.ok(e.notes.includes('루트 확인'));
 });
 
-test('타워 브라켓 표준(윗변 밀착, 루트 Y+): 바깥쪽 끝이 올라간 대상 → "바깥쪽 끝을 내리세요"', () => {
+test('브라켓 표준(윗변 밀착, 루트 Y+): 바깥쪽 끝이 올라간 대상 → "바깥쪽 끝을 내리세요"', () => {
   const terms = { top: '바깥쪽 끝', up: '위로', down: '아래로', upVerb: '올리세요', downVerb: '내리세요', hingeLead: '수평판 ', twistLead: '수평판 ' };
   const root = { edge: 'Y+' as const, ...autoRootLabels('TOP', 'Y+') };
   // 수평판을 눕혀 둔 기준, 대상은 바깥쪽 끝(−Y 쪽)이 0.5° 올라감 = −X 둘레 회전 (−Y → +Z)

@@ -59,10 +59,10 @@ export async function settingsScreen(): Promise<HTMLElement> {
   const stdText = h('p', { class: 'hint' });
   const updStd = () => {
     const lb = autoRootLabels(stdAlign, stdEdge);
-    // 타워 브라켓 평면도: 이 표준이면 휴대폰을 어디에 어떤 방향으로 놓는지 (§17)
+    // 브라켓 평면도: 이 표준이면 휴대폰을 어디에 어떤 방향으로 놓는지 (§17)
     stdPrev.innerHTML = towerPlanSVG(stdAlign, stdEdge, lb, { size: 240 });
     const pl = towerPlacement(stdAlign, stdEdge);
-    stdText.textContent = `타워 브라켓: ${placementText(pl, lb).short} · ${ALIGN_LABEL[stdAlign]}(빨간 변)을 ${MEMBER_NAME[pl.member]}에 밀착 · 루트 끝 이름: ${lb.labelMinus} / ${lb.labelPlus} (자동)`;
+    stdText.textContent = `브라켓: ${placementText(pl, lb).short} · ${ALIGN_LABEL[stdAlign]}(빨간 변)을 ${MEMBER_NAME[pl.member]}에 밀착 · 루트 끝 이름: ${lb.labelMinus} / ${lb.labelPlus} (자동)`;
   };
   const alignBtns = ALIGN_CODES.map((c) => h('button', { class: `seg ${c === stdAlign ? 'on' : ''}`, onclick: () => { stdAlign = c; alignBtns.forEach((b, i) => b.classList.toggle('on', ALIGN_CODES[i] === c)); updStd(); } }, ALIGN_LABEL[c].replace('휴대폰 ', '')));
   const EDGES: [RootEdge, string][] = [['Y+', '부재 너머 변'], ['Y-', '휴대폰 쪽 변'], ['X-', '왼쪽 변'], ['X+', '오른쪽 변']];
@@ -146,7 +146,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
       field('장착 프로파일', prof, '프로파일을 바꾸면 그 프로파일의 보정값을 씁니다.'), field('프로파일 추가', profNew),
       h('label', { class: 'check' }, auto, h('span', null, '안정되면 자동 캡처')),
       h('label', { class: 'check' }, sound, h('span', null, '소리 알림')),
-      h('label', { class: 'check' }, autoPk, h('span', null, '측정 후 자동 주머니 모드 (기준 측정 직후, 타워 브라켓 합격 3초 뒤)'))),
+      h('label', { class: 'check' }, autoPk, h('span', null, '측정 후 자동 주머니 모드 (기준 측정 직후, 브라켓 합격 3초 뒤)'))),
     h('div', { class: 'card' }, h('h3', null, '회사 표준 정렬'),
       h('p', { class: 'hint' }, '새로 등록되는 모든 PIECE에 적용됩니다 (이미 측정한 PIECE는 그대로).'),
       h('div', { class: 'flabel' }, 'normal 부재에 밀착하는 휴대폰 변'), h('div', { class: 'segbar wrap' }, alignBtns),

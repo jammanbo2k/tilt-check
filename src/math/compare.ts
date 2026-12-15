@@ -159,6 +159,18 @@ export interface EvalInput {
    * !known: 방위를 모름 → 기울기 크기만으로 범위 판정. 생략 시 방위가 정확히 같다고 본다(구 동작).
    */
   heading?: { known: boolean; uncDeg: number };
+  /**
+   * 수정 안내를 모서리 이동량(mm)으로 (§20, 브라켓 타입).
+   * 앞뒤 = 깊이 × tan(앞뒤 각), 좌우 = 루트 방향 길이 × tan(좌우 각). 판정 분류는 바꾸지 않는다.
+   */
+  guideMm?: { depthMm: number; rootLenMm: number; stepMm?: number };
+}
+
+/** mm 안내 값: stepMm 단위로 반올림, 반 단위 미만은 '1 mm 미만' */
+export function mmText(x: number, stepMm = 1): string {
+  if (x < stepMm / 2) return `${stepMm} mm 미만`;
+  const v = Math.round(x / stepMm) * stepMm;
+  return `${stepMm < 1 ? v.toFixed(1) : String(Math.round(v))} mm`;
 }
 
 /** 현장 구조에 맞춘 안내 용어. verbs가 있으면 '…을 0.50° 올리세요/내리세요' 문장 */
@@ -249,12 +261,15 @@ export function evaluate(inp: EvalInput): EvalResult {
   const cr = dec.cRootDeg * DEG;
   const chh = dec.cTwistDeg * DEG;
   const dims = has(R.lengthMm) && has(R.heightMm);
-  const plateTopMm = dims ? R.heightMm! * Math.tan(Math.abs(cr)) : undefined;
+  const GM = inp.guideMm;
+  const plateTopMm = dims ? R.heightMm! * Math.tan(Math.abs(cr)) : GM ? GM.depthMm * Math.tan(Math.abs(cr)) : undefined;
   const hingeTipMm = has(L) ? L * Math.tan(Math.abs(cr)) : undefined;
-  const twistShiftMm = dims ? R.lengthMm! * Math.tan(Math.abs(chh)) : undefined;
+  const twistShiftMm = dims ? R.lengthMm! * Math.tan(Math.abs(chh)) : GM ? GM.rootLenMm * Math.tan(Math.abs(chh)) : undefined;
   const g = (R.gammaDeg ?? 90) * DEG;
-  const markShiftMm = twistShiftMm !== undefined ? twistShiftMm * Math.sin(g) : undefined;
-  const gapMm = twistShiftMm !== undefined ? twistShiftMm * Math.abs(Math.cos(g)) : undefined;
+  // 마킹선 이탈·루트 갭은 루트 치수를 입력했을 때만 (타입 mm 안내는 표시만 바꿈)
+  const markShiftMm = dims && twistShiftMm !== undefined ? twistShiftMm * Math.sin(g) : undefined;
+  const gapMm = dims && twistShiftMm !== undefined ? twistShiftMm * Math.abs(Math.cos(g)) : undefined;
+  const mmFmt = (x: number) => (GM && !dims ? mmText(x, GM.stepMm ?? 1) : `${fmt(x)} mm`);
   const sagShiftMm = has(R.sagittaMm) ? R.sagittaMm * Math.tan(Math.abs(cr)) : undefined;
   const equivPosMm = has(R.radiusMm) ? R.radiusMm * Math.abs(cr) : undefined;
 
@@ -300,7 +315,7 @@ export function evaluate(inp: EvalInput): EvalResult {
     if (Math.abs(dec.cRootDeg) >= minStep) {
       const toProtrude = dec.cRootDeg > 0; // c_r>0 → 판 상단이 +n(돌출 쪽)으로
       const dir = toProtrude ? TM.up : TM.down;
-      const amount = plateTopMm !== undefined ? `${fmt(plateTopMm)} mm` : `${fmt(Math.abs(dec.cRootDeg), 2)}°`;
+      const amount = plateTopMm !== undefined ? mmFmt(plateTopMm) : `${fmt(Math.abs(dec.cRootDeg), 2)}°`;
       const details = [`회전축: 루트선 · 수정각 ${fmt(Math.abs(dec.cRootDeg), 2)}°`];
       if (hingeTipMm !== undefined) details.push(`normal 부재 끝단 약 ${fmt(hingeTipMm)} mm 이동`);
       if (sagShiftMm !== undefined) details.push(`루트 곡선 새그에 의한 부수 이탈 ${fmt(sagShiftMm, 2)} mm`);
@@ -323,8 +338,8 @@ export function evaluate(inp: EvalInput): EvalResult {
       const plusUp = dec.cTwistDeg < 0; // c_h>0 → +r 끝이 −n
       const dir = plusUp ? TM.up : TM.down;
       const amount = TM.upVerb
-        ? `${twistShiftMm !== undefined ? `${fmt(twistShiftMm)} mm` : `${fmt(Math.abs(dec.cTwistDeg), 2)}°`} ${plusUp ? TM.upVerb : TM.downVerb}`
-        : twistShiftMm !== undefined ? `${fmt(twistShiftMm)} mm 옮기세요` : `${fmt(Math.abs(dec.cTwistDeg), 2)}° 돌리세요`;
+        ? `${twistShiftMm !== undefined ? mmFmt(twistShiftMm) : `${fmt(Math.abs(dec.cTwistDeg), 2)}°`} ${plusUp ? TM.upVerb : TM.downVerb}`
+        : twistShiftMm !== undefined ? `${mmFmt(twistShiftMm)} 옮기세요` : `${fmt(Math.abs(dec.cTwistDeg), 2)}° 돌리세요`;
       const details = [`회전축: 판 안에서 루트에 직각 · 수정각 ${fmt(Math.abs(dec.cTwistDeg), 2)}°`];
       if (markShiftMm !== undefined) details.push(`마킹선 이탈 ${fmt(markShiftMm)} mm${R.tolMarkMm !== undefined ? ` (허용 ${fmt(R.tolMarkMm)} mm)` : ''}`);
       else if (!TM.note) details.push('루트 끝을 옮기면 루트선이 마킹선에서 벗어납니다. 많이 옮겨야 하면 마킹·PIECE 형상을 먼저 확인하세요.');
@@ -337,7 +352,7 @@ export function evaluate(inp: EvalInput): EvalResult {
           ? TM.twistLead !== undefined
             // 현장 방식: 높은 쪽 끝을 내린다 (+r 끝이 올라가야 하면 +r 끝을 고정하고 −r 끝을 내림)
             ? plusUp
-              ? `${TM.twistLead}${R.labelPlus} 끝은 그대로 두고, ${R.labelMinus} 끝을 ${twistShiftMm !== undefined ? `${fmt(twistShiftMm)} mm` : `${fmt(Math.abs(dec.cTwistDeg), 2)}°`} ${TM.downVerb}`
+              ? `${TM.twistLead}${R.labelPlus} 끝은 그대로 두고, ${R.labelMinus} 끝을 ${twistShiftMm !== undefined ? mmFmt(twistShiftMm) : `${fmt(Math.abs(dec.cTwistDeg), 2)}°`} ${TM.downVerb}`
               : `${TM.twistLead}${R.labelMinus} 끝은 그대로 두고, ${R.labelPlus} 끝을 ${amount}`
             : `${R.labelMinus} 루트 끝은 고정하고, ${R.labelPlus} 루트 끝을 ${amount}`
           : `${R.labelMinus} 루트 끝은 고정하고, ${R.labelPlus} 루트 끝을 ${dir} ${amount}`,

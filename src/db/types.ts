@@ -9,6 +9,17 @@ export interface Block { id: string; hullId: string; blockNo: string; createdAt:
 
 export type PieceRole = 'REFERENCE' | 'TARGET';
 
+/**
+ * 브라켓 타입 (§20). 측정 부재(외판 이면부의 브라켓)는 두 가지:
+ *   타워브라켓 T.BKT. (내부 코드 TB), 지주브라켓 S.BKT. (내부 코드 SB)
+ * 수평판 치수: 루트(외판) 방향 길이 × 바깥쪽 깊이 × 두께
+ */
+export type BracketType = 'TB' | 'SB';
+export const BRACKET_DIMS: Record<BracketType, { rootLenMm: number; depthMm: number; tMm: number; code: string; name: string; label: string }> = {
+  TB: { rootLenMm: 400, depthMm: 430, tMm: 20, code: 'T.BKT.', name: '타워브라켓', label: '타워브라켓 (T.BKT.) 400×430' },
+  SB: { rootLenMm: 360, depthMm: 360, tMm: 20, code: 'S.BKT.', name: '지주브라켓', label: '지주브라켓 (S.BKT.) 360×360' },
+};
+
 export interface Piece {
   id: string;
   blockId: string;
@@ -21,6 +32,7 @@ export interface Piece {
   toleranceTipMm?: number;
   axesConfirmed: boolean; // 기준과 X/Y 방향 일치 확인 (TARGET)
   root?: RootInfo; // TARGET: 루트선 정보 (§1.5)
+  bracketType?: BracketType; // 첫 결과에서 선택, 다시 잴 때는 기억 (§20)
   note?: string;
   createdAt: number;
   updatedAt: number;
@@ -140,6 +152,7 @@ export interface Settings {
   standardRootEdge: RootEdge; // 회사 표준 루트변
   headingModel: HeadingModel; // 자이로 방위 불확실성 모델 (§16)
   autoPocket: boolean; // 기준 측정 직후·대상 합격 3초 뒤 자동 주머니 모드 (§17, §18)
+  lastBracketType?: BracketType; // 직전에 고른 브라켓 타입 (선택 화면에 표시)
   gyroUnitScale: number; // rotationRate → rad/s
   gyroSign: 1 | -1;
   gyroUnitLocked: boolean;
@@ -150,15 +163,15 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  tolAngleDeg: 0.3,
+  tolAngleDeg: 3, // v1.8: 판정 허용 각도 3°
   tolTipMm: 3,
   tolMarkMm: 2,
   tolGapMm: 2,
   sigmaThr: 0.26,
   alphaWarnDeg: 15,
   windowMs: 2000,
-  motionThrDeg: 0.5,
-  semThrDeg: 0.02,
+  motionThrDeg: 1, // v1.8: 흔들림 기준 1° (30초 뒤 완화는 3배)
+  semThrDeg: 0.05, // v1.8: 평균 오차 기준 0.05°
   holdMs: 700, // 안정 유지 시간 (v1.6: 모든 휴대폰 700 ms)
   autoCapture: true,
   stabilityTimeoutS: 30,
@@ -184,7 +197,7 @@ export const DEFAULT_SETTINGS: Settings = {
   syncCursor: '',
   sound: true,
   standardAlign: 'TOP',
-  standardRootEdge: 'Y+', // 타워 브라켓: 휴대폰 윗변을 ③ 브라켓에 밀착, 루트(외판 접합 변)는 브라켓 너머
+  standardRootEdge: 'Y+', // 브라켓: 휴대폰 윗변을 ③ 브라켓에 밀착, 루트(외판 접합 변)는 브라켓 너머 (현장 표준은 설정에서)
   headingModel: { ...DEFAULT_HEADING_MODEL },
   autoPocket: true,
   gyroUnitScale: Math.PI / 180,
@@ -192,7 +205,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gyroUnitLocked: false,
   gyroStatus: 'UNCHECKED',
   gyroCheckedAt: 0,
-  settingsVersion: 5,
+  settingsVersion: 6,
 };
 
 export const QUALITY_FLAG_LABEL: Record<string, string> = {
