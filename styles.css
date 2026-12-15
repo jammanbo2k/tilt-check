@@ -401,7 +401,7 @@ ol.reps { font-size: .9rem; }
 .pk-sub { font-size: 1.05rem; color: #aab6c2; }
 html.pocket-on, html.pocket-on body { overflow: hidden; }
 
-/* ───────── §17 타워 브라켓 배치 (정렬 표준) ───────── */
+/* ───────── §17 브라켓 배치 (정렬 표준) ───────── */
 .g-head { fill: #ffc72c; stroke: #15202b; stroke-width: 1; }
 .tower-plan { display: block; margin: 8px auto 0; max-width: 100%; height: auto; }
 .tower-plan text { font-family: inherit; }
@@ -420,3 +420,17 @@ html.pocket-on, html.pocket-on body { overflow: hidden; }
 @media (prefers-color-scheme: dark) {
   .tp-t { fill: #aab6c2; } .tp-end { fill: #7fb0ff; stroke: #1b232c; }
 }
+
+/* ───────── §20 브라켓 타입 ───────── */
+.type-card h3 { margin-bottom: 4px; }
+.type-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.type-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 16px 8px; border-radius: 14px; border: 2px solid var(--line, #c9d1d9); background: var(--card, #fff); color: inherit; font: inherit; cursor: pointer; }
+.type-btn b { font-size: 1.5rem; font-weight: 900; letter-spacing: .02em; }
+.type-btn strong { font-size: 1rem; font-weight: 800; }
+.type-btn span { font-size: .9rem; color: var(--ink-2); }
+.type-btn small { margin-top: 4px; font-size: .75rem; font-weight: 700; color: #6a4b00; background: var(--mark); border-radius: 999px; padding: 1px 8px; }
+.type-btn.suggest { border-color: var(--mark); box-shadow: 0 0 0 2px var(--mark) inset; }
+.type-btn:active { transform: scale(.98); }
+.type-chip { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; background: var(--steel, #e3e7eb); font-weight: 700; }
+@media (prefers-color-scheme: dark) { .type-chip { background: #222b34; } }
+.type-tag { margin-left: 6px; font-size: .72rem; font-weight: 800; padding: 1px 6px; border-radius: 6px; background: var(--steel, #e3e7eb); color: var(--ink-2); vertical-align: middle; }
