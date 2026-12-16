@@ -1,0 +1,19 @@
+# TILT CHECK 사내 배포 설정 틀 — deploy.sh 가 값을 채워 values.yaml 을 만듭니다 (직접 고치지 마세요)
+projectId: __PROJECT__
+appName: __APP__
+services:
+  - name: web
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      tag: "__TAG__"
+    instanceType: cpu-std-x1
+    ports:
+      - name: web
+        port: 8080
+ingress:
+  rules:
+    - host: __HOST__
+      path: /
+      service: web
+      port: web
