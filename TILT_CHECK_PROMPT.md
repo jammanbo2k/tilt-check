@@ -611,3 +611,20 @@ SyncOutbox  { id, entity, entityId, op, payload, attempts, lastError?, createdAt
   안내하지 않는 작은 성분 = 허용의 1/4(0.75°) 미만. 대각도 표시 = 허용의 2배(6°) 초과.
 - **흔들림 기준 1°** (이전 0.5°), **평균 오차 기준 0.05°** (이전 0.02°), 안정 유지 시간 700 ms 그대로.
 - 30초 안에 안정이 안 되면 나오는 「조건을 완화해 측정」은 새 기본값의 3배(흔들림 3°, 평균 오차 0.15°)로 기록에 표시.
+
+## 21. 사내 플랫폼 배포와 측정 기록 수집 (v1.9 — 앞 절과 충돌하면 이 절이 우선)
+
+### 21.1 배포 구조
+- 사내 AI 플랫폼의 「애플리케이션 배포」는 **AIC CLI**로 한다: `aic auth login` → `aic config set-context --cluster <클러스터> --project <프로젝트>` → `aic app deploy values.yaml`.
+- values.yaml: `services[].build.context / dockerfile / tag`, `instanceType`, `ports`, `ingress.rules[].host`(도메인 신청으로 받은 FQDN). 플랫폼이 Dockerfile을 받아 직접 빌드한다.
+- 컨테이너 하나 = 앱 정적 파일 + 동기화 API(같은 주소). 포트 8080, 비루트 사용자(10001).
+- 워크스페이스는 폐쇄망이므로 빌드 중 패키지 설치를 하지 않는다. 서버는 Python 표준 라이브러리만 쓰고, PostgreSQL 연결은 내장 미니 클라이언트(SCRAM-SHA-256·MD5·SSL)로 한다. 필요한 것은 Python 기본 이미지 하나뿐.
+- 공개 저장소에는 사내 프로젝트 ID·도메인·IP·비밀번호를 넣지 않는다. deploy.sh가 처음 실행 때 묻고 워크스페이스의 deploy.conf에만 저장한다. DB 비밀번호는 web/config/db.env(권한 600)에만 둔다.
+
+### 21.2 동기화
+- 서버 `GET /api/v1/config` → `{sync, syncUrl:'same-origin'}`. 앱은 동기화 주소가 비어 있으면 시작할 때 이것을 읽어 자기 주소를 동기화 주소로 저장한다(github.io에서는 404라 아무 일 없음).
+- 동기화 시점: 시작, 온라인 복귀, 화면 복귀, 측정·PIECE 저장 4초 뒤(모아서), 2분마다(화면이 보일 때).
+- 서버 저장: `tc_items(entity, id, payload jsonb, updated_at, device_id, seq)`. 모든 엔티티 updatedAt 최신 우선(측정도 v1.8 타입 선택 때 결과가 갱신되므로). 같은 값·오래된 값 재전송은 무시하되 accepted(멱등).
+- pull 커서 = seq. 연결 1개를 잠금으로 직렬화해 seq 순서를 보장(현장 규모에 충분).
+- 사진: `tc_blobs`. 사무실 조회: `tc_measurements` 뷰(한국 시간, 타입 T.BKT./S.BKT., 판정 합격/수정 필요/판정 불가, θ·앞뒤/좌우 각도·mm).
+- `SYNC_TOKEN` 환경 변수를 주면 Bearer 토큰을 요구한다(기본: 사내망이므로 없음).

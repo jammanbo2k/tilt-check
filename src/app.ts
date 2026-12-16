@@ -12,7 +12,8 @@ import { mountSimPanel } from './ui/simPanel';
 import { guideScreen } from './ui/screens/guide';
 import { sensors } from './sensor/hub';
 import { requestPersistence } from './db/repo';
-import { runSync } from './sync/sync';
+import { runSync, autoConfigSync } from './sync/sync';
+import { getSettings } from './db/repo';
 
 route('/', homeScreen);
 route('/setup', setupScreen);
@@ -38,8 +39,17 @@ async function main() {
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW 등록 실패', e));
   }
-  const trySync = () => { if (app.device && app.settings.syncUrl) runSync(app.device.id).catch(() => {}); };
+  // 사내 서버에서 열리면 동기화 주소를 자동으로 같은 주소로 (§21). github.io 등에서는 아무것도 안 함
+  if (await autoConfigSync()) app.settings = await getSettings();
+  const trySync = () => {
+    if (app.device && app.settings.syncUrl && navigator.onLine) runSync(app.device.id).catch(() => {});
+  };
+  let soon = 0;
+  const syncSoon = () => { clearTimeout(soon); soon = window.setTimeout(trySync, 4000); };
   window.addEventListener('online', trySync);
+  window.addEventListener('tc-outbox', syncSoon); // 측정·PIECE 저장 직후 (몇 초 모아서)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncSoon(); });
+  setInterval(() => { if (document.visibilityState === 'visible') trySync(); }, 120_000);
   trySync();
 }
 

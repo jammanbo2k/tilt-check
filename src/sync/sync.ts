@@ -77,6 +77,26 @@ export class MockAdapter implements SyncAdapter {
   async putBlob() { /* noop */ }
 }
 
+/**
+ * 앱을 연 서버가 동기화 API를 제공하면(사내 서버) 동기화 주소를 그 서버로 자동 설정 (§21).
+ * 동기화 주소가 이미 있으면 건드리지 않는다. 오프라인·404(github.io)면 조용히 넘어간다.
+ */
+export async function autoConfigSync(): Promise<boolean> {
+  try {
+    const s = await getSettings();
+    if (s.syncUrl || !location.protocol.startsWith('http')) return false;
+    const r = await fetch('./api/v1/config', { cache: 'no-store' });
+    if (!r.ok) return false;
+    const c = await r.json();
+    if (!c || c.sync !== true || c.syncUrl !== 'same-origin') return false;
+    const base = new URL('.', location.href).href.replace(/\/+$/, '');
+    await saveSettings({ syncUrl: base });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function currentAdapter(): Promise<SyncAdapter> {
   const s = await getSettings();
   if (s.syncUrl === 'mock:') return mockSingleton;

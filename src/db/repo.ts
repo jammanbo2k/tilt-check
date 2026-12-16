@@ -61,6 +61,8 @@ async function enqueue(entity: EntityName, entityId: string, payload: any, updat
     id: uuid(), entity, entityId, op: 'upsert', payload, updatedAt, attempts: 0, createdAt: Date.now(),
   };
   await put('outbox', item);
+  // 앱이 몇 초 뒤 동기화하도록 알림 (테스트 환경 등 window가 없으면 무시)
+  try { (globalThis as any).dispatchEvent?.(new Event('tc-outbox')); } catch { /* 무시 */ }
 }
 
 // ── 기기 ──

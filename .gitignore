@@ -1,3 +1,10 @@
 node_modules/
 dist/
 *.log
+
+# 사내 배포 묶음 빌드 산출물·비밀값
+deploy/intranet/web/site/
+__pycache__/
+deploy/intranet/deploy.conf
+deploy/intranet/values.yaml
+deploy/intranet/web/config/db.env
