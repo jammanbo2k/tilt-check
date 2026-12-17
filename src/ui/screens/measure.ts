@@ -17,7 +17,7 @@ import { thetaText } from '../verdict';
 import { towerPlacement, placementText } from '../../viz/tower';
 import { autoRootLabels, type RootEdge } from '../../math/compare';
 import { linkLine } from '../headingStatus';
-import { enterPocketMode, schedulePocket } from '../pocket';
+import { enterPocketMode, schedulePocket, markPocketSoon } from '../pocket';
 export { thetaText };
 import { sensors } from '../../sensor/hub';
 import { SampleWindow } from '../../sensor/filter';
@@ -189,9 +189,10 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
         if (driftDeg !== undefined && driftDeg > s.driftThrDeg) toast(`블록 자세가 ${fmt(driftDeg, 3)}° 바뀌었습니다. 이후 판정은 새 기준으로 합니다.`, 'warn', 6000);
         else toast('기준을 저장했습니다.', 'ok');
         const ret = q.get('return');
+        if (s.autoPocket) markPocketSoon();
         go(ret ? (ret.startsWith('live:') ? `#/live/${ret.slice(5)}` : `#/measure/${ret}`) : '#/target');
         // 기준을 잰 뒤에는 바로 주머니 모드 (대상까지 들고 이동, §17)
-        if (s.autoPocket) setTimeout(() => void enterPocketMode(), 250);
+        if (s.autoPocket) setTimeout(() => void enterPocketMode('ref'), 250);
       } else {
         const hash = `#/result/${m.id}`;
         go(hash);

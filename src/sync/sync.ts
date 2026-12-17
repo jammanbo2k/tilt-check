@@ -84,7 +84,7 @@ export class MockAdapter implements SyncAdapter {
 export async function autoConfigSync(): Promise<boolean> {
   try {
     const s = await getSettings();
-    if (s.syncUrl || !location.protocol.startsWith('http')) return false;
+    if (s.syncUrl || !location.protocol.startsWith('http') || location.hostname.endsWith('github.io')) return false;
     const r = await fetch('./api/v1/config', { cache: 'no-store' });
     if (!r.ok) return false;
     const c = await r.json();

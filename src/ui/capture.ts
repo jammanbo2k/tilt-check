@@ -42,7 +42,23 @@ export function captureWidget(o: CaptureOpts) {
     h('button', { class: 'btn warn', onclick: () => { relaxed = true; tracker.cfg = { ...cfg, motionThrDeg: cfg.motionThrDeg * 3, semThrDeg: cfg.semThrDeg * 3 }; warn.style.display = 'none'; } }, '조건을 완화해 측정 (기록에 표시)'));
   const autoOn = o.autoCapture ?? s.autoCapture;
   const btn = h('button', { class: `btn ${autoOn ? '' : 'primary'} big`, disabled: true, onclick: () => doCapture() }, o.buttonLabel ?? (autoOn ? '바로 캡처' : '캡처'));
-  const el = h('div', { class: 'capture' }, ring, h('div', { class: 'cap-side' }, state, sub), warn, btn);
+  // 주머니 모드가 풀린 뒤에는 휴대폰을 손에 든 채 잘못 잡히지 않게, 놓고 나서 직접 시작한다 (v1.9.1)
+  let armed = true;
+  const startBtn = h('button', { class: 'btn primary big cap-start', style: { display: 'none' }, onclick: () => arm() }, '측정 시작');
+  const arm = () => {
+    armed = true;
+    win.reset(); tracker.reset(); startedAt = performance.now();
+    startBtn.style.display = 'none'; btn.style.display = '';
+    state.textContent = '센서 값을 받는 중'; state.className = 'stab-state';
+  };
+  const disarm = () => {
+    armed = false;
+    win.reset(); tracker.reset(); setRing(0); rcB.textContent = '–';
+    btn.style.display = 'none'; startBtn.style.display = '';
+    state.textContent = '브라켓에 놓고 「측정 시작」을 누르세요'; state.className = 'stab-state mid';
+    sub.textContent = ' ';
+  };
+  const el = h('div', { class: 'capture' }, ring, h('div', { class: 'cap-side' }, state, sub), warn, btn, startBtn);
   const setRing = (p: number) => { rp.style.strokeDashoffset = String(C * (1 - p)); };
 
   function current(): { raw: V3; corr: V3 } | null {
@@ -78,7 +94,8 @@ export function captureWidget(o: CaptureOpts) {
       if (!pocketPaused) { pocketPaused = true; win.reset(); tracker.reset(); setRing(0); rcB.textContent = '–'; btn.disabled = true; state.textContent = '주머니 모드 중'; state.className = 'stab-state'; }
       return;
     }
-    if (pocketPaused) { pocketPaused = false; startedAt = performance.now(); }
+    if (pocketPaused) { pocketPaused = false; disarm(); return; }
+    if (!armed) return;
     win.push(a, t);
     if (t - lastUi < 120) return;
     lastUi = t;
@@ -111,7 +128,7 @@ export function captureWidget(o: CaptureOpts) {
   return {
     el,
     destroy: () => unsub(),
-    reset: () => { captured = false; win.reset(); tracker.reset(); startedAt = performance.now(); setRing(0); rcB.textContent = '–'; rcS.textContent = '안정도'; el.classList.remove('done'); state.textContent = '센서 값을 받는 중'; state.className = 'stab-state'; },
+    reset: () => { captured = false; armed = true; startBtn.style.display = 'none'; btn.style.display = ''; win.reset(); tracker.reset(); startedAt = performance.now(); setRing(0); rcB.textContent = '–'; rcS.textContent = '안정도'; el.classList.remove('done'); state.textContent = '센서 값을 받는 중'; state.className = 'stab-state'; },
     current,
   };
 }

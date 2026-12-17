@@ -2,7 +2,7 @@
 import { h, toast, field, svg, fmt } from '../dom';
 import { screen, tabScreen, badge } from '../layout';
 import { linkLine } from '../headingStatus';
-import { pocketButton } from '../pocket';
+import { pocketButton, isPocket, pocketSoon } from '../pocket';
 import { BRACKET_DIMS } from '../../db/types';
 import { verdictOf, VERDICT_LABEL, VERDICT_BADGE, VERDICT_ICO, VERDICT_CLS, thetaText } from '../verdict';
 import { app, ageText } from '../state';
@@ -141,7 +141,8 @@ export async function targetEntry(): Promise<HTMLElement> {
     go(`#/measure/${p.id}`);
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') start(input.value); });
-  setTimeout(() => { if (!suggestion) input.focus(); }, 60);
+  // 기준 측정 직후에는 곧 주머니 모드가 되므로 자판을 띄우지 않는다 (v1.9.1)
+  setTimeout(() => { if (!suggestion && !isPocket() && !pocketSoon()) input.focus(); }, 60);
   const rows = await Promise.all(targets.slice(0, 30).map(async (t) => {
     const last = (await measurementsOf(t.id)).filter((m) => m.result).pop();
     return h('a', { class: 'res-row', href: last ? `#/result/${last.id}` : `#/measure/${t.id}` },
