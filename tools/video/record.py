@@ -239,7 +239,7 @@ async def main():
 
         # S6 앱을 켠 채 이동
         r.start('s06')
-        await r.caption('블록마다', '6 / 11', '앱을 켠 채 이동', '주머니 모드는 화면을 켜 둔 채 터치만 막습니다.<br>앱을 끄지 말고 브라켓까지 들고 가세요.<br>휴대폰 방향을 이어받아 기준과 비교합니다.', 2)
+        await r.caption('블록마다', '6 / 11', '풀지 말고 브라켓까지 이동', '기준을 재면 자동으로 잠깁니다. <em>정상 동작</em>입니다.<br>풀지 말고 앱을 켠 채 브라켓까지 들고 가세요.<br>휴대폰 방향을 이어받아 기준과 비교합니다.', 2)
         f2 = await r.app()
         await f2.evaluate('() => window.__sim.carry(4000, 64)')
         await r.sim('s.fineAX = 3.6; s.fineAY = 1.8')
@@ -248,7 +248,7 @@ async def main():
 
         # S7 잠금 해제, PIECE 번호, 측정
         r.start('s07')
-        await r.caption('PIECE마다', '7 / 11', '잠금 풀고 PIECE 측정', '화면을 <em>1.5초 길게</em> 눌러 잠금을 풉니다.<br>번호를 넣고, 휴대폰 <em>왼쪽 변(빨간 변)</em>을<br>② 수직판에 붙여 바깥쪽 칸에 놓습니다.', 3)
+        await r.caption('PIECE마다', '7 / 11', '잠금 풀고 PIECE 측정', '브라켓에 도착하면 <em>1.5초 길게</em> 눌러 잠금을 풉니다.<br>번호를 넣고, 휴대폰 <em>왼쪽 변(빨간 변)</em>을<br>② 수직판에 붙여 바깥쪽 칸에 놓습니다.', 3)
         await r.hold(0.4)
         await r.longpress(1.8)
         await r.until("() => !document.querySelector('.pocket') && !!document.querySelector('input.piece-input')", max_sec=5, after=0.4)
