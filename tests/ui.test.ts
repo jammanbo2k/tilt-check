@@ -13,6 +13,10 @@ function nextPieceNo(last: string, exists: (no: string) => boolean): string | nu
 
 test('다음 PIECE 번호: 자릿수 유지, 이미 있는 번호 건너뜀', () => {
   assert.equal(nextPieceNo('T-001', () => false), 'T-002');
+  assert.equal(nextPieceNo('Fr.45', () => false), 'Fr.46');
+  assert.equal(nextPieceNo('FR108하', () => false), 'FR109하'); // v1.10: 위치(상·중·하)는 유지
+  assert.equal(nextPieceNo('FR108', (n) => n === 'FR109'), 'FR110');
+  assert.equal(nextPieceNo('Fr.99', (n) => n === 'Fr.100'), 'Fr.101');
   assert.equal(nextPieceNo('P-099', () => false), 'P-100');
   assert.equal(nextPieceNo('B12-7A', () => false), 'B12-8A');
   const have = new Set(['T-002', 'T-003']);

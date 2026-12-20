@@ -66,13 +66,13 @@ export function placementText(pl: TowerPlacement, labels?: { labelPlus: string; 
     return {
       title: `① 수평판의 ${where}에 올려놓으세요`,
       before: `③ 브라켓보다 바깥쪽, ② 수직판 바로 옆에 놓고 `,
-      after: `을 ② 수직판에 붙이세요. 휴대폰 머리는 ${headTxt}을 향합니다. 손을 떼면 자동으로 잽니다.`,
+      after: `을 ② 수직판에 붙이세요. 휴대폰 머리는 ${headTxt}을 향합니다. 놓은 뒤 「측정」을 누르고 손을 떼세요.`,
       short: `${where} · ② 수직판에 밀착 · 머리는 ${headTxt}`,
     };
   return {
     title: `① 수평판의 ${where}에 올려놓으세요`,
     before: pl.quadrant === 'OUTER' ? '외판 반대쪽 칸, ② 수직판 옆에 놓고 ' : '외판과 ③ 브라켓 사이 칸, ② 수직판 옆에 놓고 ',
-    after: `을 ③ 브라켓에 붙이세요. 휴대폰 머리는 ${headTxt}을 향합니다. 손을 떼면 자동으로 잽니다.`,
+    after: `을 ③ 브라켓에 붙이세요. 휴대폰 머리는 ${headTxt}을 향합니다. 놓은 뒤 「측정」을 누르고 손을 떼세요.`,
     short: `${where} · ③ 브라켓에 밀착 · 머리는 ${headTxt}`,
   };
 }

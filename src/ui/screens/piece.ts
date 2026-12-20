@@ -3,6 +3,7 @@ import { h, toast, field, svg, fmt } from '../dom';
 import { screen, tabScreen, badge } from '../layout';
 import { linkLine } from '../headingStatus';
 import { pocketButton, isPocket, pocketSoon } from '../pocket';
+import { pieceKey, parsePieceName, makePieceName, LEVELS, LEVEL_LABEL, Level } from '../../db/pieceName';
 import { BRACKET_DIMS } from '../../db/types';
 import { verdictOf, VERDICT_LABEL, VERDICT_BADGE, VERDICT_ICO, VERDICT_CLS, thetaText } from '../verdict';
 import { app, ageText } from '../state';
@@ -121,14 +122,30 @@ export async function targetEntry(): Promise<HTMLElement> {
         h('a', { class: 'btn primary big', href: '#/ref' }, '기준 측정')));
   }
   const all = await listPieces(wb.block.id);
-  const nos = new Set(all.map((p) => p.pieceNo));
+  const keys = new Set(all.map((p) => pieceKey(p.pieceNo)));
   const targets = all.filter((p) => p.role === 'TARGET').sort((a, b) => b.createdAt - a.createdAt);
-  const suggestion = targets[0] ? nextPieceNo(targets[0].pieceNo, (n) => nos.has(n)) : null;
+  const suggestion = targets[0] ? nextPieceNo(targets[0].pieceNo, (n) => keys.has(pieceKey(n))) : null;
 
-  const input = h('input', { class: 'piece-input', placeholder: '예: T-001', autocapitalize: 'characters', autocomplete: 'off', enterkeyhint: 'go', 'aria-label': 'PIECE 번호' }) as HTMLInputElement;
-  const start = async (raw: string) => {
-    const pn = normNo(raw);
-    if (!pn) { input.focus(); return toast('PIECE 번호를 입력하세요.', 'warn'); }
+  // PIECE 번호 = 앞부분(기본 'FR') + 프레임 번호 + 위치(없음·상·중·하). FR108, FR108상, FR108중, FR108하는 서로 다른 브라켓 (v1.10)
+  const prefix = app.settings.piecePrefix ?? 'FR';
+  const input = h('input', { class: 'piece-input', placeholder: '번호', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'off', enterkeyhint: 'go', 'aria-label': `PIECE 번호 (${prefix} 뒤 숫자)` }) as HTMLInputElement;
+  // 위치 기본값: 마지막으로 잰 브라켓과 같은 위치 (같은 높이의 프레임을 이어서 재는 경우가 많음)
+  let level: Level = (targets[0] && parsePieceName(targets[0].pieceNo)?.level) || '';
+  const preview = h('b', { class: 'piece-preview' });
+  const nameNow = () => { const n = input.value.replace(/[^0-9]/g, ''); return n ? makePieceName(prefix, n, level) : ''; };
+  const refresh = () => {
+    preview.textContent = nameNow() || `${prefix}○○${level}`;
+    levelBtns.forEach((b) => { const on = b.dataset.level === level; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  };
+  const levelBtns = LEVELS.map((lv) => {
+    const b = h('button', { class: 'seg', type: 'button', 'aria-pressed': 'false', onclick: () => { level = lv; refresh(); } }, LEVEL_LABEL[lv]) as HTMLButtonElement;
+    b.dataset.level = lv;
+    return b;
+  });
+  input.addEventListener('input', () => { const v = input.value.replace(/[^0-9]/g, ''); if (v !== input.value) input.value = v; refresh(); });
+  const start = async (name: string) => {
+    const pn = name.trim().replace(/\s+/g, '');
+    if (!pn) { input.focus(); return toast(`${prefix} 뒤 번호를 입력하세요.`, 'warn'); }
     if (!regexOk(app.settings.pieceRegex, pn)) return toast('PIECE 번호 형식이 설정의 규칙과 다릅니다.', 'warn');
     let p = await findPiece(wb.block.id, pn);
     if (p && p.role === 'REFERENCE') return toast('기준 PIECE 번호입니다. 다른 번호를 입력하세요.', 'warn');
@@ -140,7 +157,8 @@ export async function targetEntry(): Promise<HTMLElement> {
     }
     go(`#/measure/${p.id}`);
   };
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') start(input.value); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') start(nameNow()); });
+  refresh();
   // 기준 측정 직후에는 곧 주머니 모드가 되므로 자판을 띄우지 않는다 (v1.9.1)
   setTimeout(() => { if (!suggestion && !isPocket() && !pocketSoon()) input.focus(); }, 60);
   const rows = await Promise.all(targets.slice(0, 30).map(async (t) => {
@@ -153,9 +171,11 @@ export async function targetEntry(): Promise<HTMLElement> {
   return tabScreen('target', '대상 측정', {}, blockCard(blockLabel, '#/target'),
     h('div', { class: 'piece-entry' },
       h('label', { class: 'flabel' }, 'PIECE 번호'),
-      input,
-      suggestion ? h('button', { class: 'next-chip', onclick: () => start(suggestion) }, h('span', null, '다음 번호로 바로 측정'), h('b', null, suggestion)) : null,
-      h('button', { class: 'btn primary big', onclick: () => start(input.value) }, '측정 시작'),
+      h('div', { class: 'piece-field' }, h('span', { class: 'piece-prefix' }, prefix), input),
+      h('div', { class: 'piece-level' }, h('span', { class: 'flabel' }, '위치'), h('div', { class: 'segbar' }, levelBtns)),
+      h('div', { class: 'piece-name-line' }, h('span', null, 'PIECE'), preview),
+      suggestion ? h('button', { class: 'next-chip', onclick: () => start(suggestion) }, h('span', null, '다음 번호'), h('b', null, suggestion)) : null,
+      h('button', { class: 'btn primary big', onclick: () => start(nameNow()) }, '확인'),
       h('span', { class: 'hint', style: { textAlign: 'center' } }, `기준 측정 ${ageText(Date.now() - refMeas.createdAt)} · 유효 ${app.settings.refValidityMin}분`)),
     linkLine(refMeas, () => pocketButton(refMeas)),
     rows.length ? h('div', { class: 'section-title' }, `이 블록의 PIECE ${targets.length}개`) : null,

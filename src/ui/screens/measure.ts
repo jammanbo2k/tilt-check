@@ -212,6 +212,8 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
     const i = points.length;
     cw = captureWidget({
       align: p.alignCode,
+      // 대상은 브라켓에 놓고 「측정」을 눌러야 잰다 (손에 든 채 잡히지 않게). 실시간 맞춤에서 「가용접 후 다시 측정」은 바로
+      manualStart: !isRef && q.get('auto') !== '1',
       onCapture: (pt, relaxed) => {
         points.push(pt);
         relaxedAny ||= relaxed;
@@ -314,7 +316,7 @@ export async function liveScreen(params: Record<string, string>): Promise<HTMLEl
     });
     return h('div', null, panel,
       h('div', { class: 'row gap' },
-        h('a', { class: 'btn primary', href: `#/measure/${p.id}` }, '가용접 후 다시 측정'),
+        h('a', { class: 'btn primary', href: `#/measure/${p.id}?auto=1` }, '가용접 후 다시 측정'),
         h('a', { class: 'btn', href: '#/target' }, '닫기')));
   };
   return screen(`실시간 맞춤  ${p.pieceNo}`, `#/piece/${p.id}`,

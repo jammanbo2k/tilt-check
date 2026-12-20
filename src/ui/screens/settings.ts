@@ -8,7 +8,9 @@ import { towerPlanSVG, towerPlacement, placementText, MEMBER_NAME } from '../../
 import { saveSettings, saveDevice, listHulls, listBlocks, invalidateSettings } from '../../db/repo';
 import { clearAll } from '../../db/idb';
 import { Settings } from '../../db/types';
-import { buildRows, toCSV, toXLSX, EXPORT_HEADERS, backupJSON, restoreJSON, download } from '../../export/export';
+import { buildRows, buildLog, buildCurrentExport, currentXLSX, currentCSV, toCSV, EXPORT_HEADERS, backupJSON, restoreJSON, download } from '../../export/export';
+import { OPTIONAL_COLS, OptionalCol, summaryLine } from '../../export/current';
+import { prepareImage } from '../../export/images';
 import { runSync, pendingCount } from '../../sync/sync';
 import { go, onLeave } from '../router';
 import { captureWidget } from '../capture';
@@ -49,6 +51,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
   const autoPk = h('input', { type: 'checkbox', checked: s.autoPocket }) as HTMLInputElement;
   const rx = (k: 'hullRegex' | 'blockRegex' | 'pieceRegex') => { const i = h('input', { value: s[k], placeholder: '비우면 자유 입력' }) as HTMLInputElement; i.dataset.key = k; return i; };
   const rxEls = [rx('hullRegex'), rx('blockRegex'), rx('pieceRegex')];
+  const prefixEl = h('input', { value: s.piecePrefix ?? 'FR', placeholder: 'FR' }) as HTMLInputElement;
   const url = h('input', { value: s.syncUrl, placeholder: 'https://서버주소  (개발용: mock:)' }) as HTMLInputElement;
   const token = h('input', { value: s.syncToken, type: 'password' }) as HTMLInputElement;
 
@@ -85,6 +88,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
     Object.assign(patch, {
       inspector: insp.value.trim(), mountProfile: profNew.value.trim() || prof.value, mountProfiles: profiles,
       autoCapture: auto.checked, sound: sound.checked, autoPocket: autoPk.checked, syncUrl: url.value.trim(), syncToken: token.value,
+      piecePrefix: prefixEl.value.trim(),
     });
     await saveSettings(patch);
     if (app.device && devName.value.trim()) { app.device.label = devName.value.trim(); await saveDevice(app.device); }
@@ -109,13 +113,47 @@ export async function settingsScreen(): Promise<HTMLElement> {
     to: to.value ? new Date(to.value + 'T23:59:59').getTime() : undefined,
   });
   const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  // §23: 호선+블록+PIECE마다 현재 유효한 최종 측정 1건만 내보낸다 (원본 기록은 그대로)
+  const optBoxes = OPTIONAL_COLS.map((c) => {
+    const i = h('input', { type: 'checkbox', checked: (s.exportOptionalCols ?? []).includes(c) }) as HTMLInputElement;
+    i.dataset.col = c;
+    return h('label', { class: 'check' }, i, h('span', null, c));
+  });
+  const photoBox = h('input', { type: 'checkbox', checked: s.exportPhotos !== false }) as HTMLInputElement;
+  const expLog = h('div', { class: 'export-log' });
+  const scopeLabel = () => [
+    scopeHull.selectedOptions[0]?.textContent ?? '전체 호선', scopeBlock.selectedOptions[0]?.textContent ?? '전체 블록',
+    from.value || to.value ? `${from.value || '처음'} ~ ${to.value || '지금'}` : '전체 기간',
+  ].join(' · ');
+  let busy = false;
   const exp = async (kind: 'xlsx' | 'csv') => {
+    if (busy) return;
+    busy = true;
+    try {
+      const log = await buildLog(scope());
+      if (!log.length) return toast('내보낼 측정이 없습니다.', 'warn');
+      const optional = optBoxes.map((l) => l.querySelector('input') as HTMLInputElement).filter((i) => i.checked).map((i) => i.dataset.col as OptionalCol);
+      expLog.replaceChildren(h('p', { class: 'muted' }, kind === 'xlsx' && photoBox.checked ? '정리하고 사진을 넣는 중…' : '정리하는 중…'));
+      const ce = await buildCurrentExport(log, { optional, photos: kind === 'xlsx' && photoBox.checked, prepare: prepareImage });
+      const blob = kind === 'xlsx' ? await currentXLSX(ce, scopeLabel()) : currentCSV(ce);
+      download(blob, `tilt-check_${stamp()}.${kind}`);
+      await saveSettings({ lastExportAt: Date.now(), exportOptionalCols: optional, exportPhotos: photoBox.checked });
+      const r = ce.res;
+      const parts: Node[] = [h('p', { class: 'export-sum' }, summaryLine(r.stats))];
+      if (r.warnings.length) parts.push(h('div', { class: 'warnbox' },
+          h('b', null, `경고 ${r.warnings.length}개 키는 내보내지 않았습니다`),
+          h('ul', null, r.warnings.map((w) => h('li', null, `${w.hull} / ${w.block} / ${w.piece}: ${w.reason} — 가장 늦은 측정 ${w.maxAt}`))),
+          kind === 'xlsx' ? h('p', { class: 'hint' }, '자세한 내용은 엑셀의 「Export 로그」 시트에 있습니다.') : null));
+      expLog.replaceChildren(...parts);
+      toast(`${r.stats.final}건 내보냄 (원본 ${r.stats.original}건)`, r.warnings.length ? 'warn' : 'ok');
+    } finally { busy = false; }
+  };
+  /** 원본 로그 전체 (점검용, 이력 포함) */
+  const expRaw = async () => {
     const rows = await buildRows(scope());
     if (!rows.length) return toast('내보낼 측정이 없습니다.', 'warn');
-    const blob = kind === 'xlsx' ? await toXLSX('TILT CHECK', EXPORT_HEADERS, rows) : toCSV(EXPORT_HEADERS, rows);
-    download(blob, `tilt-check_${stamp()}.${kind}`);
-    await saveSettings({ lastExportAt: Date.now() });
-    toast(`${rows.length}건 내보냄`, 'ok');
+    download(toCSV(EXPORT_HEADERS, rows), `tilt-check_원본로그_${stamp()}.csv`);
+    toast(`원본 ${rows.length}건 내보냄`, 'ok');
   };
   const restoreIn = h('input', { type: 'file', accept: 'application/json,.json' }) as HTMLInputElement;
   restoreIn.addEventListener('change', async () => {
@@ -146,7 +184,8 @@ export async function settingsScreen(): Promise<HTMLElement> {
       field('장착 프로파일', prof, '프로파일을 바꾸면 그 프로파일의 보정값을 씁니다.'), field('프로파일 추가', profNew),
       h('label', { class: 'check' }, auto, h('span', null, '안정되면 자동 캡처')),
       h('label', { class: 'check' }, sound, h('span', null, '소리 알림')),
-      h('label', { class: 'check' }, autoPk, h('span', null, '측정 후 자동 주머니 모드 (기준 측정 직후, 브라켓 합격 3초 뒤)'))),
+      h('label', { class: 'check' }, autoPk, h('span', null, '측정 후 자동 주머니 모드 (기준 측정 직후, 브라켓 합격 3초 뒤)')),
+      field('PIECE 번호 앞부분', prefixEl, '대상 측정에서는 이 뒤에 프레임 번호를 넣고 위치(없음·상·중·하)를 고릅니다 (기본 FR).')),
     h('div', { class: 'card' }, h('h3', null, '회사 표준 정렬'),
       h('p', { class: 'hint' }, '새로 등록되는 모든 PIECE에 적용됩니다 (이미 측정한 PIECE는 그대로).'),
       h('div', { class: 'flabel' }, 'normal 부재에 밀착하는 휴대폰 변'), h('div', { class: 'segbar wrap' }, alignBtns),
@@ -160,8 +199,15 @@ export async function settingsScreen(): Promise<HTMLElement> {
       h('p', { class: 'muted' }, `대기 ${pend}건 · 마지막 동기화 ${s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleString() : '없음'}`), syncBtn),
     h('button', { class: 'btn primary big', style: { marginBottom: '12px' }, onclick: save }, '설정 저장'),
     h('div', { class: 'card' }, h('h3', null, '내보내기'),
+      h('p', { class: 'hint' }, '호선+블록+PIECE마다 현재 유효한 최종 측정 1건만 내보냅니다. 이전 측정은 측정 횟수·최초 측정 일시로만 남고, 원본 기록은 앱에 그대로 있습니다.'),
       h('div', { class: 'grid2f' }, scopeHull, scopeBlock, field('시작일', from), field('종료일', to)),
-      h('div', { class: 'row gap' }, h('button', { class: 'btn primary', onclick: () => exp('xlsx') }, '엑셀(XLSX)'), h('button', { class: 'btn', onclick: () => exp('csv') }, 'CSV'))),
+      h('label', { class: 'check' }, photoBox, h('span', null, '엑셀에 근거 사진 넣기 (해당 브라켓 행)')),
+      h('details', { class: 'more-inline' }, h('summary', null, '추가 열 (옵션)'), h('div', { class: 'opt-cols' }, optBoxes)),
+      h('div', { class: 'row gap' }, h('button', { class: 'btn primary', onclick: () => exp('xlsx') }, '엑셀(XLSX)'), h('button', { class: 'btn', onclick: () => exp('csv') }, 'CSV')),
+      expLog,
+      h('details', { class: 'more-inline' }, h('summary', null, '원본 로그 (전체 이력, 점검용)'),
+        h('p', { class: 'hint' }, '측정 1건 = 1행, 이력을 모두 포함합니다.'),
+        h('button', { class: 'btn small', onclick: expRaw }, '원본 로그 CSV'))),
     h('div', { class: 'card' }, h('h3', null, '백업·복원'),
       h('button', { class: 'btn', onclick: async () => { download(await backupJSON(), `tilt-check_backup_${stamp()}.json`); await saveSettings({ lastExportAt: Date.now() }); } }, '전체 백업 (JSON)'),
       field('백업 파일 복원', restoreIn)),

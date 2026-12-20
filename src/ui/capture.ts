@@ -15,6 +15,7 @@ export interface CaptureOpts {
   useCal?: boolean; // 보정 적용 여부 (보정 마법사에서는 false)
   autoCapture?: boolean;
   buttonLabel?: string;
+  manualStart?: boolean; // true: 「측정」을 눌러야 안정 판정·자동 캡처를 시작 (대상 측정, v1.10)
   onCapture: (pt: MeasPoint, relaxed: boolean) => void;
 }
 
@@ -44,18 +45,18 @@ export function captureWidget(o: CaptureOpts) {
   const btn = h('button', { class: `btn ${autoOn ? '' : 'primary'} big`, disabled: true, onclick: () => doCapture() }, o.buttonLabel ?? (autoOn ? '바로 캡처' : '캡처'));
   // 주머니 모드가 풀린 뒤에는 휴대폰을 손에 든 채 잘못 잡히지 않게, 놓고 나서 직접 시작한다 (v1.9.1)
   let armed = true;
-  const startBtn = h('button', { class: 'btn primary big cap-start', style: { display: 'none' }, onclick: () => arm() }, '측정 시작');
+  const startBtn = h('button', { class: 'btn primary big cap-start', style: { display: 'none' }, onclick: () => arm() }, '측정');
   const arm = () => {
     armed = true;
     win.reset(); tracker.reset(); startedAt = performance.now();
     startBtn.style.display = 'none'; btn.style.display = '';
-    state.textContent = '센서 값을 받는 중'; state.className = 'stab-state';
+    state.textContent = '손을 떼고 기다리세요'; state.className = 'stab-state';
   };
   const disarm = () => {
     armed = false;
     win.reset(); tracker.reset(); setRing(0); rcB.textContent = '–';
     btn.style.display = 'none'; startBtn.style.display = '';
-    state.textContent = '브라켓에 놓고 「측정 시작」을 누르세요'; state.className = 'stab-state mid';
+    state.textContent = '브라켓에 놓고 「측정」을 누르세요'; state.className = 'stab-state mid';
     sub.textContent = ' ';
   };
   const el = h('div', { class: 'capture' }, ring, h('div', { class: 'cap-side' }, state, sub), warn, btn, startBtn);
@@ -118,17 +119,19 @@ export function captureWidget(o: CaptureOpts) {
       state.textContent = '그대로 두세요';
       state.className = 'stab-state mid';
     } else {
-      const why = st.n < 20 ? '센서 값을 받는 중' : st.stdDeg > tracker.cfg.motionThrDeg ? '손을 떼고 기다리세요' : '값을 모으는 중';
+      const why = st.n < 20 ? (o.manualStart ? '손을 떼고 기다리세요' : '센서 값을 받는 중') : st.stdDeg > tracker.cfg.motionThrDeg ? '손을 떼고 기다리세요' : '값을 모으는 중';
       state.textContent = why;
       state.className = 'stab-state';
     }
     if (!relaxed && (performance.now() - startedAt) / 1000 > s.stabilityTimeoutS && !stab.stable) warn.style.display = 'block';
   });
 
+  if (o.manualStart) disarm();
+
   return {
     el,
     destroy: () => unsub(),
-    reset: () => { captured = false; armed = true; startBtn.style.display = 'none'; btn.style.display = ''; win.reset(); tracker.reset(); startedAt = performance.now(); setRing(0); rcB.textContent = '–'; rcS.textContent = '안정도'; el.classList.remove('done'); state.textContent = '센서 값을 받는 중'; state.className = 'stab-state'; },
+    reset: () => { captured = false; armed = !o.manualStart; startBtn.style.display = armed ? 'none' : ''; btn.style.display = armed ? '' : 'none'; win.reset(); tracker.reset(); startedAt = performance.now(); setRing(0); rcB.textContent = '–'; rcS.textContent = '안정도'; el.classList.remove('done'); state.textContent = '센서 값을 받는 중'; state.className = 'stab-state'; },
     current,
   };
 }

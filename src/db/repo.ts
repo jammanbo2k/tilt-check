@@ -1,4 +1,5 @@
 // 저장소: 마스터·측정·보정·설정 + 동기화 outbox 적재
+import { pieceKey } from './pieceName';
 import { put, get, getAll, byIndex, oneByIndex, uuid } from './idb';
 import {
   Hull, Block, Piece, Device, Calibration, Measurement, Attachment, OutboxItem, Settings,
@@ -6,6 +7,8 @@ import {
 } from './types';
 
 export const normNo = (s: string) => s.trim().toUpperCase().replace(/\s+/g, ' ');
+/** PIECE 번호: 대소문자는 입력한 그대로 ('Fr.45'), 공백만 정리 (v1.10) */
+export const normPieceNo = (s: string) => s.trim().replace(/\s+/g, ' ');
 
 // ── 설정 ──
 let settingsCache: Settings | null = null;
@@ -42,6 +45,15 @@ export async function getSettings(): Promise<Settings> {
   }
   if (row && (row.value.settingsVersion ?? 1) < 6) {
     settingsCache.settingsVersion = 6;
+    await put('kv', { key: 'settings', value: { ...settingsCache } });
+  }
+  // v1.10: 회사 표준(왼쪽 변 → normal 부재, 루트 오른쪽 변)을 기본값으로. 예전 기본값(윗변·Y+) 그대로인 휴대폰만 바꾼다
+  if (row && (row.value.settingsVersion ?? 1) < 7) {
+    if (settingsCache.standardAlign === 'TOP' && settingsCache.standardRootEdge === 'Y+') {
+      settingsCache.standardAlign = 'LEFT';
+      settingsCache.standardRootEdge = 'X+';
+    }
+    settingsCache.settingsVersion = 7;
     await put('kv', { key: 'settings', value: { ...settingsCache } });
   }
   return settingsCache;
@@ -120,10 +132,14 @@ export async function findOrCreateBlock(hullId: string, blockNo: string): Promis
   return b;
 }
 export async function findPiece(blockId: string, pieceNo: string): Promise<Piece | undefined> {
-  return oneByIndex<Piece>('pieces', 'blockPiece', [blockId, normNo(pieceNo)]);
+  const exact = await oneByIndex<Piece>('pieces', 'blockPiece', [blockId, normPieceNo(pieceNo)]);
+  if (exact) return exact;
+  // 표기만 다른 같은 브라켓 (예전 대문자 저장 'FR108하', 'Fr.108하' 등). 위치(상·중·하)는 구분한다
+  const k = pieceKey(pieceNo);
+  return (await byIndex<Piece>('pieces', 'blockId', blockId)).find((p) => pieceKey(p.pieceNo) === k);
 }
 export async function savePiece(p: Piece): Promise<Piece> {
-  p.pieceNo = normNo(p.pieceNo);
+  p.pieceNo = normPieceNo(p.pieceNo);
   const dup = await findPiece(p.blockId, p.pieceNo);
   if (dup && dup.id !== p.id) throw new Error('같은 호선·블록에 이미 등록된 PIECE 번호입니다.');
   p.updatedAt = Date.now();

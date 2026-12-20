@@ -1,7 +1,8 @@
 // 내보내기: XLSX(jszip로 직접 생성) / CSV / JSON 백업·복원
 import JSZip from 'jszip';
-import { getAll, put, clearAll } from '../db/idb';
+import { getAll, put, clearAll, byIndex } from '../db/idb';
 import { Hull, Block, Piece, Measurement, Calibration, Device, Attachment, KIND_LABEL, CODE_LABEL, QUALITY_FLAG_LABEL, BRACKET_DIMS } from '../db/types';
+import { LogRow, Cell, selectCurrent, currentTable, summaryLine, CurrentResult, OptionalCol } from './current';
 
 export interface ExportScope { hullId?: string; blockId?: string; from?: number; to?: number }
 
@@ -12,7 +13,8 @@ export const EXPORT_HEADERS = [
   '허용 각도(°)', '허용 끝단(mm)', '품질 플래그', '기기', '장착 프로파일', '보정 일시', '측정자', '가이드', '최신 측정', '방향', '방향 차이(°)', '방향 오차(°)', '판정 오차(°)', 'θ 하한(°)', 'θ 상한(°)', '측정 ID', '동기화',
 ];
 
-export async function buildRows(scope: ExportScope = {}): Promise<(string | number | null)[][]> {
+/** 원본 측정 로그 (측정 1건 = 1행, 열 = EXPORT_HEADERS). 앱 DB는 읽기만 한다. */
+export async function buildLog(scope: ExportScope = {}): Promise<LogRow[]> {
   const [hulls, blocks, pieces, meas, cals, devs] = await Promise.all([
     getAll<Hull>('hulls'), getAll<Block>('blocks'), getAll<Piece>('pieces'),
     getAll<Measurement>('measurements'), getAll<Calibration>('calibrations'), getAll<Device>('devices'),
@@ -22,12 +24,9 @@ export async function buildRows(scope: ExportScope = {}): Promise<(string | numb
   const P = new Map(pieces.map((p) => [p.id, p]));
   const C = new Map(cals.map((c) => [c.id, c]));
   const D = new Map(devs.map((d) => [d.id, d]));
-  const rows: (string | number | null)[][] = [];
   const r2 = (x: number | undefined, d = 3) => (x === undefined || !isFinite(x) ? null : Math.round(x * 10 ** d) / 10 ** d);
-  const sorted = meas.slice().sort((a, b) => a.createdAt - b.createdAt);
-  const latest = new Map<string, string>();
-  for (const m of sorted) latest.set(m.pieceId, m.id);
-  for (const m of sorted) {
+  const inScope: { m: Measurement; p: Piece; b: Block; h: Hull }[] = [];
+  for (const m of meas) {
     const p = P.get(m.pieceId); if (!p) continue;
     const b = B.get(p.blockId); if (!b) continue;
     const h = H.get(b.hullId); if (!h) continue;
@@ -35,10 +34,17 @@ export async function buildRows(scope: ExportScope = {}): Promise<(string | numb
     if (scope.blockId && b.id !== scope.blockId) continue;
     if (scope.from && m.createdAt < scope.from) continue;
     if (scope.to && m.createdAt > scope.to) continue;
+    inScope.push({ m, p, b, h });
+  }
+  inScope.sort((a, b) => a.m.createdAt - b.m.createdAt || (a.m.id < b.m.id ? -1 : 1));
+  // 최신 측정 = PIECE별로 내보내는 범위 안에서 가장 늦은 측정
+  const latest = new Map<string, string>();
+  for (const { m } of inScope) latest.set(m.pieceId, m.id);
+  return inScope.map(({ m, p, b, h }) => {
     const ref = p.refPieceId ? P.get(p.refPieceId) : undefined;
     const res = m.result;
     const cal = m.calibrationId ? C.get(m.calibrationId) : undefined;
-    rows.push([
+    const vals: (string | number | null)[] = [
       h.hullNo, b.blockNo, p.pieceNo, p.role === 'REFERENCE' ? '기준' : '대상', p.bracketType ? BRACKET_DIMS[p.bracketType].code : '', ref?.pieceNo ?? '',
       KIND_LABEL[m.kind], fmtDate(m.createdAt),
       res ? (res.pass ? '합격' : res.undetermined ? '판정 불가' : '불합격') : '',
@@ -49,13 +55,20 @@ export async function buildRows(scope: ExportScope = {}): Promise<(string | numb
       r2(res?.tolAngleDeg), r2(res?.tolTipMm, 1),
       m.qualityFlags.map((f) => QUALITY_FLAG_LABEL[f] ?? f).join(', '),
       D.get(m.deviceId)?.label ?? m.deviceId.slice(0, 8), m.mountProfile, cal ? fmtDate(cal.createdAt) : '',
-      m.inspector, res ? res.steps.map((s) => s.text).join(' / ') : '', latest.get(m.pieceId) === m.id ? 'Y' : '',
+      m.inspector, res ? res.steps.map((st) => st.text).join(' / ') : '', latest.get(m.pieceId) === m.id ? 'Y' : '',
       res?.heading ? (res.heading.known ? '자이로' : '끊김') : '', r2(res?.heading?.known ? res.heading.dPsiDeg : undefined, 1),
       r2(res?.heading?.known ? res.heading.uncDeg : undefined, 1), r2(res?.errBoundDeg), r2(res?.thetaLoDeg), r2(res?.thetaHiDeg),
       m.id, m.syncState,
-    ]);
-  }
-  return rows;
+    ];
+    const row: LogRow = { _t: m.createdAt };
+    EXPORT_HEADERS.forEach((hd, i) => { row[hd] = vals[i]; });
+    return row;
+  });
+}
+
+/** 원본 로그를 표 행으로 (전체 이력 내보내기용) */
+export async function buildRows(scope: ExportScope = {}): Promise<(string | number | null)[][]> {
+  return (await buildLog(scope)).map((r) => EXPORT_HEADERS.map((hd) => (r[hd] === undefined ? null : r[hd])));
 }
 
 export function fmtDate(t: number): string {
@@ -89,32 +102,198 @@ function colName(i: number): string {
 }
 
 export async function toXLSX(sheetName: string, headers: string[], rows: (string | number | null)[][]): Promise<Blob> {
-  const all = [headers, ...rows];
-  const sheetRows = all.map((row, ri) => {
-    const cells = row.map((v, ci) => {
-      const ref = `${colName(ci)}${ri + 1}`;
-      if (v === null || v === undefined || v === '') return '';
-      if (typeof v === 'number') return `<c r="${ref}"${ri === 0 ? ' s="1"' : ''}><v>${v}</v></c>`;
-      return `<c r="${ref}" t="inlineStr"${ri === 0 ? ' s="1"' : ''}><is><t xml:space="preserve">${xmlEsc(String(v))}</t></is></c>`;
-    }).join('');
-    return `<row r="${ri + 1}">${cells}</row>`;
-  }).join('');
-  const cols = headers.map((h, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.min(40, Math.max(10, h.length * 2 + 4))}" customWidth="1"/>`).join('');
-  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${cols}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${colName(headers.length - 1)}${all.length}"/></worksheet>`;
+  return toXLSXBook([{ name: sheetName, rows: [headers, ...rows], headerRows: [0], freeze: true, filter: true }]);
+}
+
+/** 셀 안에 넣는 그림 (행·열은 시트 기준 0부터) */
+export interface XImage { row: number; col: number; data: Uint8Array; ext: 'jpeg' | 'png'; w: number; h: number }
+export interface SheetSpec {
+  name: string;
+  rows: Cell[][];                       // 첫 행이 머리글이면 headerRows에 0
+  headerRows?: number[];                // 굵게·노란 칠 (0부터)
+  widths?: number[];                    // 열 너비 (문자 수)
+  rowHeights?: Record<number, number>;  // 행 높이 (pt, 0부터)
+  freeze?: boolean;                     // 첫 행 고정
+  vcenter?: boolean;                    // 데이터 셀 세로 가운데 (사진 행에서 글자가 아래로 붙지 않게)
+  filter?: boolean;                     // 첫 행 자동 필터
+  images?: XImage[];
+}
+const EMU = 9525; // px → EMU
+const colPx = (w: number) => Math.floor(w * 7 + 5);
+const rowPx = (pt: number) => Math.round(pt * 96 / 72);
+
+export async function toXLSXBook(sheets: SheetSpec[]): Promise<Blob> {
   const zip = new JSZip();
+  const ct: string[] = [];
+  const wbSheets: string[] = [];
+  const wbRels: string[] = [];
+  const defined: string[] = [];
+  let imgNo = 0;
+  sheets.forEach((sh, si) => {
+    const n = si + 1;
+    const ncol = Math.max(1, ...sh.rows.map((r) => r.length));
+    const widths = Array.from({ length: ncol }, (_, i) => sh.widths?.[i] ?? Math.min(40, Math.max(10, String(sh.rows[0]?.[i] ?? '').length * 2 + 4)));
+    const head = new Set(sh.headerRows ?? []);
+    const sheetRows = sh.rows.map((row, ri) => {
+      const st = head.has(ri) ? ' s="1"' : sh.vcenter ? ' s="2"' : '';
+      const cells = row.map((v, ci) => {
+        const ref = `${colName(ci)}${ri + 1}`;
+        if (v === null || v === undefined || v === '') return st ? `<c r="${ref}"${st}/>` : '';
+        if (typeof v === 'number') return `<c r="${ref}"${st}><v>${v}</v></c>`;
+        return `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${xmlEsc(String(v))}</t></is></c>`;
+      }).join('');
+      const ht = sh.rowHeights?.[ri];
+      return `<row r="${ri + 1}"${ht ? ` ht="${ht}" customHeight="1"` : ''}>${cells}</row>`;
+    }).join('');
+    const cols = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
+    const pane = sh.freeze ? '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' : '';
+    const lastRef = `${colName(ncol - 1)}${Math.max(1, sh.rows.length)}`;
+    const filter = sh.filter ? `<autoFilter ref="A1:${lastRef}"/>` : '';
+    const hasImg = !!sh.images?.length;
+    zip.file(`xl/worksheets/sheet${n}.xml`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"${si === 0 ? ' tabSelected="1"' : ''}>${pane}</sheetView></sheetViews><cols>${cols}</cols><sheetData>${sheetRows}</sheetData>${filter}${hasImg ? '<drawing r:id="rId1"/>' : ''}</worksheet>`);
+    ct.push(`<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`);
+    const nm = xmlEsc(sh.name).slice(0, 31);
+    wbSheets.push(`<sheet name="${nm}" sheetId="${n}" r:id="rId${n}"/>`);
+    wbRels.push(`<Relationship Id="rId${n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${n}.xml"/>`);
+    if (sh.filter) defined.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${si}" hidden="1">'${nm}'!$A$1:$${colName(ncol - 1)}$${Math.max(1, sh.rows.length)}</definedName>`);
+    if (hasImg) {
+      // 그림은 셀 안에 비율 유지로 맞추고 '셀에 맞춰 이동·크기 조정' (정렬·필터 때 행과 함께 움직임)
+      const rels: string[] = [];
+      const anchors = sh.images!.map((im, k) => {
+        imgNo++;
+        const media = `image${imgNo}.${im.ext}`;
+        zip.file(`xl/media/${media}`, im.data);
+        rels.push(`<Relationship Id="rId${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${media}"/>`);
+        const cw = colPx(widths[im.col] ?? 10), rh = rowPx(sh.rowHeights?.[im.row] ?? 15);
+        const pad = 4, sc = Math.min((cw - 2 * pad) / im.w, (rh - 2 * pad) / im.h);
+        const w = Math.max(1, Math.floor(im.w * sc)), hgt = Math.max(1, Math.floor(im.h * sc));
+        const x0 = Math.floor((cw - w) / 2), y0 = Math.floor((rh - hgt) / 2);
+        return `<xdr:twoCellAnchor editAs="twoCell"><xdr:from><xdr:col>${im.col}</xdr:col><xdr:colOff>${x0 * EMU}</xdr:colOff><xdr:row>${im.row}</xdr:row><xdr:rowOff>${y0 * EMU}</xdr:rowOff></xdr:from><xdr:to><xdr:col>${im.col}</xdr:col><xdr:colOff>${(x0 + w) * EMU}</xdr:colOff><xdr:row>${im.row}</xdr:row><xdr:rowOff>${(y0 + hgt) * EMU}</xdr:rowOff></xdr:to><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${k + 2}" name="사진 ${k + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId${k + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${w * EMU}" cy="${hgt * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`;
+      }).join('');
+      zip.file(`xl/drawings/drawing${n}.xml`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${anchors}</xdr:wsDr>`);
+      zip.file(`xl/drawings/_rels/drawing${n}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join('')}</Relationships>`);
+      zip.file(`xl/worksheets/_rels/sheet${n}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${n}.xml"/></Relationships>`);
+      ct.push(`<Override PartName="/xl/drawings/drawing${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
+    }
+  });
   zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`);
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${ct.join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`);
   zip.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
   zip.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xmlEsc(sheetName).slice(0, 31)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${xmlEsc(sheetName).slice(0, 31)}'!$A$1:$${colName(headers.length - 1)}$${all.length}</definedName></definedNames></workbook>`);
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${wbSheets.join('')}</sheets>${defined.length ? `<definedNames>${defined.join('')}</definedNames>` : ''}</workbook>`);
   zip.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${wbRels.join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
   zip.file('xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFE08A"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
-  zip.file('xl/worksheets/sheet1.xml', sheet);
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFE08A"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+// ── 현재 유효 측정 내보내기 (§23): 키당 1행 + 사진 + Export 로그 ──
+export interface PreparedImage { data: Uint8Array; ext: 'jpeg' | 'png'; w: number; h: number }
+export interface CurrentExportOptions {
+  optional?: OptionalCol[];   // 옵션 열
+  photos?: boolean;           // 엑셀에 사진 넣기 (기본 켬)
+  maxPhotos?: number;         // 한 행에 넣는 사진 수 (기본 4)
+  scopeLabel?: string;        // 로그 시트에 적을 범위
+  /** 사진 축소·방향 보정 (브라우저: canvas). 없으면 원본 그대로 */
+  prepare?: (blob: Blob) => Promise<PreparedImage | null>;
+  /** 측정 ID → 사진 (기본: 앱 DB) */
+  photosOf?: (measurementId: string) => Promise<Attachment[]>;
+}
+export interface CurrentExport { res: CurrentResult; headers: string[]; rows: Cell[][]; photoNotes: string[]; images: { rowIdx: number; images: PreparedImage[] }[] }
+
+const COL_W: Record<string, number> = {
+  '호선': 8, '블록': 8, 'PIECE': 11, '타입': 8, '측정 종류': 11, '측정 일시': 19, '판정': 8, 'θ(°)': 8, '허용 각도(°)': 9,
+  '품질 플래그': 18, '측정자': 9, '가이드': 44, '측정 ID': 38, '측정 횟수': 8, '최초 측정 일시': 19, '기준 변경 후 미재측정': 12,
+  '사진': 16, '기준 PIECE': 9, '최신 측정': 8, '방향': 8, 'θ 하한(°)': 9, 'θ 상한(°)': 9, '기기': 14, '장착 프로파일': 12, '동기화': 9,
+};
+const PHOTO_COL_W = 22, PHOTO_ROW_PT = 84;
+
+export async function buildCurrentExport(log: LogRow[], o: CurrentExportOptions = {}): Promise<CurrentExport> {
+  const res = selectCurrent(log);
+  const t = currentTable(res, o.optional ?? []);
+  const maxPh = o.maxPhotos ?? 4;
+  const photosOf = o.photosOf ?? ((id: string) => byIndex<Attachment>('attachments', 'measurementId', id));
+  const photoNotes: string[] = [];
+  const images: CurrentExport['images'] = [];
+  for (let i = 0; i < res.rows.length; i++) {
+    const c = res.rows[i];
+    // 근거 사진: 최종 측정 사진 먼저, 그다음 이전 측정(최근 것부터). 이전 측정 행은 빠져도 사진은 이 행에 남긴다
+    const lists = await Promise.all(c.memberIds.map((id) => photosOf(id)));
+    const fin = lists[0].slice().sort((a, b) => a.createdAt - b.createdAt);
+    const prev = lists.slice(1).flatMap((l) => l.slice().sort((a, b) => a.createdAt - b.createdAt));
+    const all = [...fin, ...prev];
+    photoNotes.push(!all.length ? '' : `${all.length}장${prev.length ? ` (최종 ${fin.length} · 이전 ${prev.length})` : ''}${all.length > maxPh ? ` · 앞 ${maxPh}장 표시` : ''}`);
+    if (o.photos !== false && all.length) {
+      const prepped: PreparedImage[] = [];
+      for (const a of all.slice(0, maxPh)) {
+        const p = o.prepare ? await o.prepare(a.blob) : await rawImage(a);
+        if (p) prepped.push(p);
+      }
+      if (prepped.length) images.push({ rowIdx: i, images: prepped });
+    }
+  }
+  return { res, headers: t.headers, rows: t.rows, photoNotes, images };
+}
+
+async function rawImage(a: Attachment): Promise<PreparedImage | null> {
+  const ext = /png/i.test(a.mime) ? 'png' : /jpe?g/i.test(a.mime) ? 'jpeg' : null;
+  if (!ext) return null;
+  return { data: new Uint8Array(await a.blob.arrayBuffer()), ext, w: 4, h: 3 };
+}
+
+/** 엑셀: 「측정 결과」(키당 1행, 사진) + 「Export 로그」(집계·경고·제외 내역) */
+export async function currentXLSX(ce: CurrentExport, scopeLabel = '전체'): Promise<Blob> {
+  const maxImgs = Math.max(0, ...ce.images.map((x) => x.images.length));
+  const headers = [...ce.headers, '사진', ...Array.from({ length: maxImgs }, (_, i) => `사진 ${i + 1}`)];
+  const rows: Cell[][] = ce.rows.map((r, i) => [...r, ce.photoNotes[i] || null]);
+  const rowHeights: Record<number, number> = {};
+  const imgs: XImage[] = [];
+  const base = ce.headers.length + 1;
+  for (const x of ce.images) {
+    rowHeights[x.rowIdx + 1] = PHOTO_ROW_PT;
+    x.images.forEach((im, k) => imgs.push({ row: x.rowIdx + 1, col: base + k, ...im }));
+  }
+  const widths = headers.map((hd) => (hd.startsWith('사진 ') ? PHOTO_COL_W : COL_W[hd] ?? 12));
+  const main: SheetSpec = { name: '측정 결과', rows: [headers, ...rows], headerRows: [0], widths, rowHeights, freeze: true, filter: true, vcenter: true, images: imgs };
+
+  const { res } = ce;
+  const s = res.stats;
+  const L: Cell[][] = [];
+  const hdr: number[] = [];
+  const push = (r: Cell[], header = false) => { if (header) hdr.push(L.length); L.push(r); };
+  push(['Export 로그', ''], true);
+  push(['범위', scopeLabel]);
+  push(['원본 측정', `${s.original}건`]);
+  push(['키 (호선+블록+PIECE)', `${s.keys}개`]);
+  push(['최종 (Export)', `${s.final}건`]);
+  push(['제외', `${s.excluded}건 (이전 측정 ${s.superseded}건 · 경고 보류 ${s.held}건)`]);
+  push(['경고 (Export 안 함)', `${s.warningKeys}개 키`]);
+  push(['요약', summaryLine(s)]);
+  push(['규칙', '키별 측정 일시가 가장 늦은 1건(최신 측정 Y와 일치할 때만). 원본 기록은 앱에 그대로 보존.']);
+  push([]);
+  push(['경고 목록', '사유', '측정 수', "'Y' 건수", "'Y' 측정 일시", '가장 늦은 측정 일시', '후보 측정 ID (가장 늦은 측정)', '후보 판정', '후보 θ(°)', '후보 품질 플래그'], true);
+  if (!res.warnings.length) push(['(없음)']);
+  for (const w of res.warnings) push([`${w.hull} / ${w.block} / ${w.piece}`, w.reason, w.count, w.yCount, w.yAt, w.maxAt, w.candidate['측정 ID'] ?? null, w.candidate['판정'] ?? null, w.candidate['θ(°)'] ?? null, w.candidate['품질 플래그'] ?? null]);
+  push([]);
+  push(['제외된 측정 (원본은 보존)', '측정 종류', '측정 일시', '판정', 'θ(°)', '품질 플래그', '측정 ID', '사유'], true);
+  if (!res.excluded.length) push(['(없음)']);
+  for (const e of res.excluded) {
+    const r = e.row;
+    push([`${r['호선']} / ${r['블록']} / ${r['PIECE']}`, r['측정 종류'] ?? null, r['측정 일시'] ?? null, r['판정'] ?? null, r['θ(°)'] ?? null, r['품질 플래그'] ?? null, r['측정 ID'] ?? null, e.reason]);
+  }
+  const logSheet: SheetSpec = { name: 'Export 로그', rows: L, headerRows: hdr, widths: [26, 30, 12, 12, 22, 20, 38, 12, 10, 18] };
+  return toXLSXBook([main, logSheet]);
+}
+
+/** CSV: 키당 1행 (+ 사진 장수). 로그는 화면에 보인다 */
+export function currentCSV(ce: CurrentExport): Blob {
+  return toCSV([...ce.headers, '사진'], ce.rows.map((r, i) => [...r, ce.photoNotes[i] || null]));
 }
 
 // ── JSON 백업/복원 ──

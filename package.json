@@ -1,6 +1,6 @@
 {
   "name": "tilt-check",
-  "version": "1.9.1",
+  "version": "1.10.0",
   "private": true,
   "description": "선각 외판 PIECE 평행도 확인용 휴대폰 TILT CHECK PWA",
   "type": "module",

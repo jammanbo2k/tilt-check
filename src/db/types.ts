@@ -137,6 +137,9 @@ export interface Settings {
   hullRegex: string;
   blockRegex: string;
   pieceRegex: string;
+  piecePrefix: string; // PIECE 번호 앞부분 (기본 'FR'), 뒤에 프레임 번호 + 위치(상·중·하)
+  exportOptionalCols?: string[]; // 내보내기 옵션 열 (§23)
+  exportPhotos?: boolean; // 엑셀에 근거 사진 넣기 (기본 켬)
   syncUrl: string;
   syncToken: string;
   inspector: string;
@@ -185,6 +188,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hullRegex: '',
   blockRegex: '',
   pieceRegex: '',
+  piecePrefix: 'FR',
   syncUrl: '',
   syncToken: '',
   inspector: '',
@@ -196,8 +200,8 @@ export const DEFAULT_SETTINGS: Settings = {
   lastExportAt: 0,
   syncCursor: '',
   sound: true,
-  standardAlign: 'TOP',
-  standardRootEdge: 'Y+', // 브라켓: 휴대폰 윗변을 ③ 브라켓에 밀착, 루트(외판 접합 변)는 브라켓 너머 (현장 표준은 설정에서)
+  standardAlign: 'LEFT', // v1.10: 회사 표준 — 휴대폰 왼쪽 변을 ② 수직판(normal 부재)에 밀착
+  standardRootEdge: 'X+', // 루트변 = 휴대폰 오른쪽 변
   headingModel: { ...DEFAULT_HEADING_MODEL },
   autoPocket: true,
   gyroUnitScale: Math.PI / 180,
@@ -205,7 +209,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gyroUnitLocked: false,
   gyroStatus: 'UNCHECKED',
   gyroCheckedAt: 0,
-  settingsVersion: 6,
+  settingsVersion: 7,
 };
 
 export const QUALITY_FLAG_LABEL: Record<string, string> = {
