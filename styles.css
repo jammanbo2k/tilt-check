@@ -184,6 +184,11 @@ input[type=range] { min-height: 30px; padding: 0; box-shadow: none; background: 
 /* PIECE 번호 입력 */
 .piece-entry { background: var(--plate); border-radius: var(--r-panel); padding: 18px 16px 16px; margin-bottom: 12px; }
 .piece-entry .flabel { text-align: center; }
+.piece-field { display: flex; align-items: stretch; border-radius: var(--r-ctl); border: 2px solid var(--ink); background: var(--plate); overflow: hidden; }
+.piece-field:focus-within { border-color: var(--mark-ink, var(--ink)); box-shadow: 0 0 0 3px var(--mark); }
+.piece-prefix { display: flex; align-items: center; padding: 0 6px 0 18px; font-size: 2.1rem; font-weight: 900; color: var(--ink-2); letter-spacing: .02em; }
+.piece-field input.piece-input { flex: 1; min-width: 0; box-shadow: none; border: 0; background: transparent; text-align: left; padding-left: 4px; min-height: 74px; }
+.piece-field input.piece-input:focus { outline: none; }
 input.piece-input { font-size: 2.1rem; font-weight: 900; min-height: 78px; text-align: center; letter-spacing: .02em; background: var(--plate); box-shadow: inset 0 0 0 2px var(--ink); font-variant-numeric: tabular-nums; }
 input.piece-input::placeholder { color: var(--ink-3); font-weight: 700; letter-spacing: 0; font-size: 1.4rem; }
 .next-chip { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-top: 10px; padding: 10px 14px; min-height: 52px; border-radius: var(--r-ctl); background: var(--mark-soft); color: var(--ink); border: 0; font: inherit; font-weight: 700; cursor: pointer; }
@@ -438,3 +443,19 @@ html.pocket-on, html.pocket-on body { overflow: hidden; }
 .type-chip { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; background: var(--steel, #e3e7eb); font-weight: 700; }
 @media (prefers-color-scheme: dark) { .type-chip { background: #222b34; } }
 .type-tag { margin-left: 6px; font-size: .72rem; font-weight: 800; padding: 1px 6px; border-radius: 6px; background: var(--steel, #e3e7eb); color: var(--ink-2); vertical-align: middle; }
+
+/* §23 내보내기 */
+.more-inline { margin: 8px 0; }
+.more-inline summary { cursor: pointer; font-weight: 700; color: var(--ink-2); padding: 6px 0; }
+.opt-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; }
+.export-log { margin-top: 10px; }
+.export-log .export-sum { font-weight: 700; word-break: keep-all; }
+.export-log ul { margin: 6px 0 0 18px; padding: 0; }
+
+/* v1.10 PIECE 위치(상·중·하) */
+.piece-level { display: flex; align-items: center; gap: 10px; }
+.piece-level .flabel { margin: 0; white-space: nowrap; }
+.piece-level .segbar { flex: 1; }
+.piece-level .seg { font-size: 1.1rem; font-weight: 800; min-height: 48px; }
+.piece-name-line { display: flex; align-items: baseline; justify-content: center; gap: 10px; color: var(--ink-2); }
+.piece-name-line .piece-preview { font-size: 1.6rem; color: var(--ink); letter-spacing: .02em; }
