@@ -68,6 +68,8 @@ export async function saveSettings(patch: Partial<Settings>): Promise<Settings> 
 }
 
 // ── outbox ──
+/** 동기화 대기열에 넣기 (백업 합치기로 가져온 기록도 사내 DB로 올라가게) */
+export const queueForSync = (entity: EntityName, entityId: string, payload: any, updatedAt: number) => enqueue(entity, entityId, payload, updatedAt);
 async function enqueue(entity: EntityName, entityId: string, payload: any, updatedAt: number) {
   const item: OutboxItem = {
     id: uuid(), entity, entityId, op: 'upsert', payload, updatedAt, attempts: 0, createdAt: Date.now(),

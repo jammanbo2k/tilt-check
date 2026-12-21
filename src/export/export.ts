@@ -2,6 +2,8 @@
 import JSZip from 'jszip';
 import { getAll, put, clearAll, byIndex } from '../db/idb';
 import { Hull, Block, Piece, Measurement, Calibration, Device, Attachment, KIND_LABEL, CODE_LABEL, QUALITY_FLAG_LABEL, BRACKET_DIMS } from '../db/types';
+import { normNo, queueForSync } from '../db/repo';
+import { pieceKey } from '../db/pieceName';
 import { LogRow, Cell, selectCurrent, currentTable, summaryLine, CurrentResult, OptionalCol } from './current';
 
 export interface ExportScope { hullId?: string; blockId?: string; from?: number; to?: number }
@@ -320,16 +322,88 @@ export async function backupJSON(): Promise<Blob> {
   return new Blob([JSON.stringify({ app: 'tilt-check', version: 1, exportedAt: Date.now(), data })], { type: 'application/json' });
 }
 
-export async function restoreJSON(file: Blob, mode: 'merge' | 'replace'): Promise<number> {
+export interface RestoreReport { added: number; skipped: number; measurements: number; photos: number; merged: { hulls: number; blocks: number; pieces: number } }
+
+/**
+ * 백업 복원
+ *  - replace: 지금 데이터를 모두 지우고 백업 그대로 (설정 포함)
+ *  - merge (권장): 지금 데이터는 그대로 두고 백업의 기록을 더한다 (v1.10.1)
+ *      같은 호선 번호 · 같은 호선의 블록 · 같은 블록의 PIECE(표기 차이 무시, 상·중·하 구분)는 하나로 합치고
+ *      이미 있는 측정·보정·사진(같은 ID)은 건너뛴다. 지금 설정·기기·작업 블록은 바꾸지 않는다.
+ *      가져온 기록은 동기화 대기열에 넣어 사내 DB에도 올라가게 한다.
+ */
+export async function restoreJSON(file: Blob, mode: 'merge' | 'replace'): Promise<RestoreReport> {
   const obj = JSON.parse(await file.text());
   if (obj?.app !== 'tilt-check' || !obj.data) throw new Error('TILT CHECK 백업 파일이 아닙니다.');
-  if (mode === 'replace') await clearAll();
-  let n = 0;
-  for (const s of BACKUP_STORES) {
-    for (const row of obj.data[s] ?? []) { await put(s, row); n++; }
+  const d = obj.data as Record<string, any[]>;
+  const rep: RestoreReport = { added: 0, skipped: 0, measurements: 0, photos: 0, merged: { hulls: 0, blocks: 0, pieces: 0 } };
+  if (mode === 'replace') {
+    await clearAll();
+    for (const s of BACKUP_STORES) for (const row of d[s] ?? []) { await put(s, row); rep.added++; }
+    for (const a of d.attachments ?? []) { await put('attachments', { ...a, blob: b64ToBlob(a.blob, a.mime) }); rep.added++; rep.photos++; }
+    rep.measurements = (d.measurements ?? []).length;
+    return rep;
   }
-  for (const a of obj.data.attachments ?? []) { await put('attachments', { ...a, blob: b64ToBlob(a.blob, a.mime) }); n++; }
-  return n;
+  const [hulls, blocks, pieces, devs, cals, meas, atts] = await Promise.all([
+    getAll<Hull>('hulls'), getAll<Block>('blocks'), getAll<Piece>('pieces'), getAll<Device>('devices'),
+    getAll<Calibration>('calibrations'), getAll<Measurement>('measurements'), getAll<Attachment>('attachments'),
+  ]);
+  const hullByNo = new Map(hulls.map((x) => [normNo(x.hullNo), x.id]));
+  const blockByKey = new Map(blocks.map((x) => [`${x.hullId}|${normNo(x.blockNo)}`, x.id]));
+  const pieceByKey = new Map(pieces.map((x) => [`${x.blockId}|${pieceKey(x.pieceNo)}`, x.id]));
+  const has = { dev: new Set(devs.map((x) => x.id)), cal: new Set(cals.map((x) => x.id)), meas: new Set(meas.map((x) => x.id)), att: new Set(atts.map((x) => x.id)) };
+  const hullMap = new Map<string, string>(), blockMap = new Map<string, string>(), pieceMap = new Map<string, string>();
+  const now = Date.now();
+
+  for (const x of (d.hulls ?? []) as Hull[]) {
+    const id = hullByNo.get(normNo(x.hullNo));
+    if (id) { hullMap.set(x.id, id); rep.merged.hulls++; rep.skipped++; continue; }
+    await put('hulls', x); hullByNo.set(normNo(x.hullNo), x.id); hullMap.set(x.id, x.id); rep.added++;
+    await queueForSync('hull', x.id, x, x.updatedAt ?? now);
+  }
+  for (const x of (d.blocks ?? []) as Block[]) {
+    const hullId = hullMap.get(x.hullId) ?? x.hullId;
+    const k = `${hullId}|${normNo(x.blockNo)}`;
+    const id = blockByKey.get(k);
+    if (id) { blockMap.set(x.id, id); rep.merged.blocks++; rep.skipped++; continue; }
+    const nb = { ...x, hullId };
+    await put('blocks', nb); blockByKey.set(k, x.id); blockMap.set(x.id, x.id); rep.added++;
+    await queueForSync('block', x.id, nb, x.updatedAt ?? now);
+  }
+  // 기준 PIECE 먼저 (대상의 refPieceId를 바꿔 달기 위해)
+  const bp = ((d.pieces ?? []) as Piece[]).slice().sort((a, b) => (a.role === 'REFERENCE' ? 0 : 1) - (b.role === 'REFERENCE' ? 0 : 1));
+  for (const x of bp) {
+    const blockId = blockMap.get(x.blockId) ?? x.blockId;
+    const k = `${blockId}|${pieceKey(x.pieceNo)}`;
+    const id = pieceByKey.get(k);
+    if (id) { pieceMap.set(x.id, id); rep.merged.pieces++; rep.skipped++; continue; }
+    const np = { ...x, blockId, refPieceId: x.refPieceId ? pieceMap.get(x.refPieceId) ?? x.refPieceId : x.refPieceId };
+    await put('pieces', np); pieceByKey.set(k, x.id); pieceMap.set(x.id, x.id); rep.added++;
+    await queueForSync('piece', x.id, np, x.updatedAt ?? now);
+  }
+  for (const x of (d.devices ?? []) as Device[]) {
+    if (has.dev.has(x.id)) { rep.skipped++; continue; }
+    await put('devices', x); rep.added++;
+  }
+  for (const x of (d.calibrations ?? []) as Calibration[]) {
+    if (has.cal.has(x.id)) { rep.skipped++; continue; }
+    await put('calibrations', x); rep.added++;
+    await queueForSync('calibration', x.id, x, x.createdAt ?? now);
+  }
+  for (const x of (d.measurements ?? []) as Measurement[]) {
+    if (has.meas.has(x.id)) { rep.skipped++; continue; }
+    const nm = { ...x, pieceId: pieceMap.get(x.pieceId) ?? x.pieceId, syncState: 'PENDING' as const };
+    await put('measurements', nm); rep.added++; rep.measurements++;
+    await queueForSync('measurement', x.id, nm, (x as any).updatedAt ?? x.createdAt);
+  }
+  for (const a of d.attachments ?? []) {
+    if (has.att.has(a.id)) { rep.skipped++; continue; }
+    const na = { ...a, blob: b64ToBlob(a.blob, a.mime), syncState: 'PENDING' };
+    await put('attachments', na); rep.added++; rep.photos++;
+    const { blob, ...meta } = na;
+    await queueForSync('attachment', a.id, meta, a.createdAt ?? now);
+  }
+  return rep; // kv(설정·기기·작업 블록)는 합치지 않는다
 }
 
 export function download(blob: Blob, filename: string) {

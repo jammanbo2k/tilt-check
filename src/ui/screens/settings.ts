@@ -159,16 +159,20 @@ export async function settingsScreen(): Promise<HTMLElement> {
   restoreIn.addEventListener('change', async () => {
     const f = restoreIn.files?.[0];
     if (!f) return;
-    const mode = await ask('백업 복원', '기존 데이터와 합칠까요, 모두 지우고 바꿀까요?', [
-      { label: '합치기', value: 'merge', kind: 'primary' }, { label: '모두 바꾸기', value: 'replace', kind: 'danger' }, { label: '취소', value: '' }]);
+    const mode = await ask('백업 복원',
+      '「합치기」는 지금 기록과 설정을 그대로 두고 백업의 기록을 더합니다. 같은 호선·블록·PIECE는 하나로 합치고, 이미 있는 측정은 건너뜁니다. 「모두 바꾸기」는 지금 데이터를 지우고 백업으로 바꿉니다.', [
+      { label: '합치기 (권장)', value: 'merge', kind: 'primary' }, { label: '모두 바꾸기', value: 'replace', kind: 'danger' }, { label: '취소', value: '' }]);
     if (!mode) return;
     try {
-      const n = await restoreJSON(f, mode as any);
+      const r = await restoreJSON(f, mode as any);
       invalidateSettings();
       await loadState();
-      toast(`${n}개 항목을 복원했습니다.`, 'ok');
+      toast(mode === 'merge'
+        ? `측정 ${r.measurements}건${r.photos ? `·사진 ${r.photos}장` : ''}을 가져왔습니다 (이미 있던 ${r.skipped}개 항목은 건너뜀).`
+        : `${r.added}개 항목을 복원했습니다.`, 'ok');
       go('#/');
     } catch (e: any) { toast(String(e.message ?? e), 'err'); }
+    restoreIn.value = '';
   });
   const pend = await pendingCount();
   const syncBtn = h('button', { class: 'btn', onclick: async () => {
