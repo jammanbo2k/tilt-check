@@ -8,7 +8,7 @@ import { towerPlanSVG, towerPlacement, placementText, MEMBER_NAME } from '../../
 import { saveSettings, saveDevice, listHulls, listBlocks, invalidateSettings } from '../../db/repo';
 import { clearAll } from '../../db/idb';
 import { Settings } from '../../db/types';
-import { buildRows, buildLog, buildCurrentExport, currentXLSX, currentCSV, toCSV, EXPORT_HEADERS, backupJSON, restoreJSON, download } from '../../export/export';
+import { buildRows, buildLog, buildCurrentExport, currentXLSX, currentCSV, toCSV, EXPORT_HEADERS, backupJSON, restoreJSON, importLogFile, download } from '../../export/export';
 import { OPTIONAL_COLS, OptionalCol, summaryLine } from '../../export/current';
 import { prepareImage } from '../../export/images';
 import { runSync, pendingCount } from '../../sync/sync';
@@ -21,6 +21,7 @@ import { sensors } from '../../sensor/hub';
 import { rootPicto } from '../pictos';
 import { ALIGN_CODES, ALIGN_LABEL, AlignCode } from '../../math/frames';
 import { RootEdge, autoRootLabels } from '../../math/compare';
+import { standardPieceFields } from './piece';
 
 type NumKey = { [K in keyof Settings]-?: Settings[K] extends number ? K : never }[keyof Settings];
 
@@ -174,6 +175,22 @@ export async function settingsScreen(): Promise<HTMLElement> {
     } catch (e: any) { toast(String(e.message ?? e), 'err'); }
     restoreIn.value = '';
   });
+  // 내보낸 엑셀·CSV에서 기록 되살리기 (§25)
+  const importIn = h('input', { type: 'file', accept: '.xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv' }) as HTMLInputElement;
+  importIn.addEventListener('change', async () => {
+    const f = importIn.files?.[0];
+    if (!f) return;
+    try {
+      const r = await importLogFile(f, f.name, standardPieceFields());
+      await loadState();
+      const bad = r.bad.length ? ` · 읽지 못한 행 ${r.bad.length}개 (${r.bad.slice(0, 3).map((b) => `${b.line}행 ${b.reason}`).join(', ')}${r.bad.length > 3 ? ' …' : ''})` : '';
+      toast(r.measurements
+        ? `측정 ${r.measurements}건을 되살렸습니다 (PIECE ${r.pieces}개 새로 만듦, 이미 있던 측정 ${r.skipped}건 건너뜀)${bad}`
+        : `새로 넣을 측정이 없습니다 (이미 있음 ${r.skipped}건)${bad}`, r.measurements ? 'ok' : 'warn', 8000);
+      if (r.measurements) go('#/records');
+    } catch (e: any) { toast(String(e.message ?? e), 'err', 8000); }
+    importIn.value = '';
+  });
   const pend = await pendingCount();
   const syncBtn = h('button', { class: 'btn', onclick: async () => {
     if (!app.device) return;
@@ -214,7 +231,8 @@ export async function settingsScreen(): Promise<HTMLElement> {
         h('button', { class: 'btn small', onclick: expRaw }, '원본 로그 CSV'))),
     h('div', { class: 'card' }, h('h3', null, '백업·복원'),
       h('button', { class: 'btn', onclick: async () => { download(await backupJSON(), `tilt-check_backup_${stamp()}.json`); await saveSettings({ lastExportAt: Date.now() }); } }, '전체 백업 (JSON)'),
-      field('백업 파일 복원', restoreIn)),
+      field('백업 파일 복원', restoreIn),
+      field('내보낸 엑셀·CSV에서 기록 되살리기', importIn, '이 앱에서 내보낸 엑셀(원본 로그·측정 결과)이나 CSV를 고르세요. 값만 되살아나며, 되살린 기준으로는 새 측정을 하지 않습니다. 같은 파일을 다시 넣어도 늘지 않습니다.')),
     h('div', { class: 'card' }, h('h3', null, '진단'), h('a', { class: 'btn', href: '#/diag' }, '진단 메뉴 열기')),
     h('div', { class: 'card danger-zone' }, h('h3', null, '데이터 초기화'),
       h('button', { class: 'btn danger', onclick: async () => {

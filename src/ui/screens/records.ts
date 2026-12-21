@@ -50,7 +50,7 @@ export async function recordsScreen(_p: any, q: URLSearchParams): Promise<HTMLEl
       case 'UNDET': return !!r && !!r.undetermined;
       case 'MANUAL': case 'REMARK': case 'TRIM': return !!r && r.codes.includes(resSel.value as any);
       case 'NONE': return !r;
-      case 'FLAG': return !!m?.qualityFlags.length;
+      case 'FLAG': return !!m?.qualityFlags.some((f) => f !== 'IMPORTED' && f !== 'SIM');
     }
     return true;
   }

@@ -71,7 +71,7 @@ export interface MeasPoint {
 }
 
 /** 판정 결과 + 판정에 사용한 허용치 (사후 감사용) */
-export type StoredResult = EvalResult & { tolAngleDeg: number; tolTipMm?: number; heading?: HeadingDelta };
+export type StoredResult = EvalResult & { tolAngleDeg: number; tolTipMm?: number; heading?: HeadingDelta; guideText?: string /* 가져온 기록의 가이드 문구 */ };
 
 export interface Measurement {
   id: string;
@@ -96,6 +96,7 @@ export interface Measurement {
   supersedes?: string; // 정정 시 이전 측정 id (append-only)
   createdAt: number;
   syncState: 'PENDING' | 'SYNCED' | 'ERROR';
+  imported?: 'file'; // 내보낸 엑셀·CSV에서 되살린 기록: 원자료 없음, 기준으로 안 씀, 재계산 안 함 (v1.10.2)
 }
 
 export interface Attachment { id: string; measurementId: string; blob: Blob; mime: string; createdAt: number; syncState: 'PENDING' | 'SYNCED' }
@@ -226,6 +227,7 @@ export const QUALITY_FLAG_LABEL: Record<string, string> = {
   UNOBS: '판정 불가 성분',
   SIM: '시뮬레이터 측정',
   HEADING_LOST: '방향 끊김',
+  IMPORTED: '엑셀에서 가져옴 (원자료 없음)',
   // v1.7(롤백됨)에서 만든 기록 표시용
   HEADING_PIECE: '방향: 이 PIECE 이전 측정 기준',
   HEADING_MISMATCH: '휴대폰 위치 확인 필요',

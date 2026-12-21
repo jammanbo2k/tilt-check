@@ -196,7 +196,8 @@ export const listAllMeasurements = () => getAll<Measurement>('measurements');
 /** 가장 최근의 기준 측정 (REF / REF_RECHECK) */
 export async function latestRef(refPieceId: string): Promise<Measurement | undefined> {
   const ms = await measurementsOf(refPieceId);
-  return ms.filter((m) => m.kind === 'REF' || m.kind === 'REF_RECHECK').pop();
+  // 엑셀·CSV에서 되살린 기준은 원자료가 없어 새 측정의 기준으로 쓰지 않는다
+  return ms.filter((m) => (m.kind === 'REF' || m.kind === 'REF_RECHECK') && !m.imported).pop();
 }
 export async function setMeasurementSyncState(id: string, state: Measurement['syncState']) {
   const m = await getMeasurement(id);

@@ -4,6 +4,7 @@ import { getAll, put, clearAll, byIndex } from '../db/idb';
 import { Hull, Block, Piece, Measurement, Calibration, Device, Attachment, KIND_LABEL, CODE_LABEL, QUALITY_FLAG_LABEL, BRACKET_DIMS } from '../db/types';
 import { normNo, queueForSync } from '../db/repo';
 import { pieceKey } from '../db/pieceName';
+import { readLogFile, planImport } from './importLog';
 import { LogRow, Cell, selectCurrent, currentTable, summaryLine, CurrentResult, OptionalCol } from './current';
 
 export interface ExportScope { hullId?: string; blockId?: string; from?: number; to?: number }
@@ -57,7 +58,7 @@ export async function buildLog(scope: ExportScope = {}): Promise<LogRow[]> {
       r2(res?.tolAngleDeg), r2(res?.tolTipMm, 1),
       m.qualityFlags.map((f) => QUALITY_FLAG_LABEL[f] ?? f).join(', '),
       D.get(m.deviceId)?.label ?? m.deviceId.slice(0, 8), m.mountProfile, cal ? fmtDate(cal.createdAt) : '',
-      m.inspector, res ? res.steps.map((st) => st.text).join(' / ') : '', latest.get(m.pieceId) === m.id ? 'Y' : '',
+      m.inspector, res ? (res.steps.length ? res.steps.map((st) => st.text).join(' / ') : res.guideText ?? '') : '', latest.get(m.pieceId) === m.id ? 'Y' : '',
       res?.heading ? (res.heading.known ? '자이로' : '끊김') : '', r2(res?.heading?.known ? res.heading.dPsiDeg : undefined, 1),
       r2(res?.heading?.known ? res.heading.uncDeg : undefined, 1), r2(res?.errBoundDeg), r2(res?.thetaLoDeg), r2(res?.thetaHiDeg),
       m.id, m.syncState,
@@ -404,6 +405,67 @@ export async function restoreJSON(file: Blob, mode: 'merge' | 'replace'): Promis
     await queueForSync('attachment', a.id, meta, a.createdAt ?? now);
   }
   return rep; // kv(설정·기기·작업 블록)는 합치지 않는다
+}
+
+export interface ImportReport { rows: number; measurements: number; skipped: number; bad: { line: number; reason: string }[]; hulls: number; blocks: number; pieces: number }
+
+/** 내보낸 엑셀·CSV에서 기록 되살리기 (§25). 이미 있는 호선·블록·PIECE에는 합치고, 같은 측정은 건너뛴다 */
+export async function importLogFile(file: Blob, name: string, std: Parameters<typeof planImport>[1]): Promise<ImportReport> {
+  const rows = await readLogFile(file, name);
+  const plan = planImport(rows, std);
+  const rep: ImportReport = { rows: rows.length, measurements: 0, skipped: 0, bad: plan.skippedRows, hulls: 0, blocks: 0, pieces: 0 };
+  const [hulls, blocks, pieces, devs, meas] = await Promise.all([
+    getAll<Hull>('hulls'), getAll<Block>('blocks'), getAll<Piece>('pieces'), getAll<Device>('devices'), getAll<Measurement>('measurements'),
+  ]);
+  const hullByNo = new Map(hulls.map((x) => [normNo(x.hullNo), x.id]));
+  const blockByKey = new Map(blocks.map((x) => [`${x.hullId}|${normNo(x.blockNo)}`, x.id]));
+  const pieceByKey = new Map(pieces.map((x) => [`${x.blockId}|${x.role === 'REFERENCE' ? '기준' : pieceKey(x.pieceNo)}`, x.id]));
+  const devByLabel = new Map(devs.map((x) => [x.label, x.id]));
+  const hasMeas = new Set(meas.map((x) => x.id));
+  // 같은 측정 = 같은 PIECE·같은 초·같은 종류 (측정 ID 없이 내보낸 CSV를 다시 넣어도 늘지 않게)
+  const sig = (pieceId: string, t: number, kind: string) => `${pieceId}|${Math.floor(t / 1000)}|${kind}`;
+  const hasSig = new Set(meas.map((x) => sig(x.pieceId, x.createdAt, x.kind)));
+  const hullMap = new Map<string, string>(), blockMap = new Map<string, string>(), pieceMap = new Map<string, string>(), devMap = new Map<string, string>();
+  const now = Date.now();
+  for (const x of plan.hulls) {
+    const id = hullByNo.get(normNo(x.hullNo));
+    if (id) { hullMap.set(x.id, id); continue; }
+    await put('hulls', x); hullByNo.set(normNo(x.hullNo), x.id); hullMap.set(x.id, x.id); rep.hulls++;
+    await queueForSync('hull', x.id, x, x.updatedAt ?? now);
+  }
+  for (const x of plan.blocks) {
+    const hullId = hullMap.get(x.hullId) ?? x.hullId;
+    const k = `${hullId}|${normNo(x.blockNo)}`;
+    const id = blockByKey.get(k);
+    if (id) { blockMap.set(x.id, id); continue; }
+    const nb = { ...x, hullId };
+    await put('blocks', nb); blockByKey.set(k, x.id); blockMap.set(x.id, x.id); rep.blocks++;
+    await queueForSync('block', x.id, nb, x.updatedAt ?? now);
+  }
+  const bp = plan.pieces.slice().sort((a, b) => (a.role === 'REFERENCE' ? 0 : 1) - (b.role === 'REFERENCE' ? 0 : 1));
+  for (const x of bp) {
+    const blockId = blockMap.get(x.blockId) ?? x.blockId;
+    const k = `${blockId}|${x.role === 'REFERENCE' ? '기준' : pieceKey(x.pieceNo)}`;
+    const id = pieceByKey.get(k);
+    if (id) { pieceMap.set(x.id, id); continue; }
+    const np = { ...x, blockId, refPieceId: x.refPieceId ? pieceMap.get(x.refPieceId) ?? x.refPieceId : undefined };
+    await put('pieces', np); pieceByKey.set(k, x.id); pieceMap.set(x.id, x.id); rep.pieces++;
+    await queueForSync('piece', x.id, np, x.updatedAt ?? now);
+  }
+  for (const x of plan.devices) {
+    const id = devByLabel.get(x.label);
+    if (id) { devMap.set(x.id, id); continue; }
+    await put('devices', x); devByLabel.set(x.label, x.id); devMap.set(x.id, x.id);
+  }
+  for (const x of plan.measurements) {
+    const pieceId = pieceMap.get(x.pieceId) ?? x.pieceId;
+    const sg = sig(pieceId, x.createdAt, x.kind);
+    if (hasMeas.has(x.id) || hasSig.has(sg)) { rep.skipped++; continue; }
+    const nm = { ...x, pieceId, deviceId: devMap.get(x.deviceId) ?? x.deviceId };
+    await put('measurements', nm); hasMeas.add(x.id); hasSig.add(sg); rep.measurements++;
+    await queueForSync('measurement', x.id, nm, x.createdAt);
+  }
+  return rep;
 }
 
 export function download(blob: Blob, filename: string) {

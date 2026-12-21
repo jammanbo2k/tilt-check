@@ -28,25 +28,34 @@ export async function resultScreen(params: Record<string, string>, query?: URLSe
     if (addPhoto.files?.[0]) { await addAttachment(m.id, addPhoto.files[0]); toast('사진을 추가했습니다.', 'ok'); go(`#/result/${m.id}?t=${Date.now()}`); }
   } }) as HTMLInputElement;
   const photoBtn = h('label', { class: 'btn small' }, '📷 사진 추가', addPhoto);
-  const flags = m.qualityFlags.filter((f) => f !== 'SIM');
+  const flags = m.qualityFlags.filter((f) => f !== 'SIM' && f !== 'IMPORTED');
   const flagsEl = m.qualityFlags.length
     ? h('div', { class: 'flags' }, m.qualityFlags.map((f) => h('span', { class: 'flag' }, QUALITY_FLAG_LABEL[f] ?? f)))
     : null;
   const when = new Date(m.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const meta = h('p', { class: 'muted' }, `${KIND_LABEL[m.kind]}, ${when}, ${m.inspector}`);
+  // 엑셀·CSV에서 되살린 기록: 값만 있고 센서 원자료가 없다 (§25)
+  const importedBox = m.imported
+    ? h('div', { class: 'warnbox' }, h('b', null, '내보낸 파일에서 되살린 기록입니다'),
+      h('p', null, m.result
+        ? '파일에 남은 값만 있어 수정 안내(그림·실시간 맞춤)는 없습니다. 다시 측정하면 새 기록이 생깁니다.'
+        : '센서 원자료가 없어 새 측정의 기준으로 쓰지 않습니다. 이 블록에서 대상을 재려면 기준을 다시 측정하세요.'))
+    : null;
 
   if (!m.result) {
-    return screen(`기준 · ${pp.block.blockNo}`, back, meta,
+    return screen(`기준 · ${pp.block.blockNo}`, back, meta, importedBox,
       h('div', { class: 'card' },
-        h('h2', null, '기준 측정 저장됨'),
+        h('h2', null, m.imported ? '기준 측정 (되살린 기록)' : '기준 측정 저장됨'),
         h('table', { class: 'kv' },
           h('tr', null, h('th', null, '면 기울기 α'), h('td', null, `${fmt(m.alphaDeg, 2)}°`)),
           h('tr', null, h('th', null, '마킹선 1° 이탈 시 판정 오차'), h('td', null, `≈ ${fmt(alignSensitivityDeg(m.alphaDeg), 3)}°`)),
           m.driftDeg !== undefined ? h('tr', null, h('th', null, '이전 기준 대비 자세 변화'), h('td', { class: m.qualityFlags.includes('DRIFT_HIGH') ? 'err-text' : '' }, `${fmt(m.driftDeg, 3)}°`)) : null,
-          h('tr', null, h('th', null, '유효시간'), h('td', null, `${app.settings.refValidityMin}분 (측정 ${ageText(Date.now() - m.createdAt)})`))),
+          m.imported ? null : h('tr', null, h('th', null, '유효시간'), h('td', null, `${app.settings.refValidityMin}분 (측정 ${ageText(Date.now() - m.createdAt)})`))),
         flagsEl),
       h('div', { class: 'card' }, photos, photoBtn),
-      h('div', { class: 'sticky-actions' }, h('a', { class: 'btn primary big', href: '#/target' }, '대상 PIECE 측정')));
+      h('div', { class: 'sticky-actions' }, m.imported
+        ? h('a', { class: 'btn primary big', href: `#/measure/${p.id}` }, '기준 다시 측정')
+        : h('a', { class: 'btn primary big', href: '#/target' }, '대상 PIECE 측정')));
   }
 
   const r = m.result;
@@ -57,7 +66,7 @@ export async function resultScreen(params: Record<string, string>, query?: URLSe
     p.bracketType = t;
     await savePiece(p);
     await saveSettings({ lastBracketType: t });
-    const ref = m.refMeasurementId ? await getMeasurement(m.refMeasurementId) : undefined;
+    const ref = m.refMeasurementId && !m.imported ? await getMeasurement(m.refMeasurementId) : undefined; // 가져온 기록은 재계산하지 않음
     if (ref) await updateMeasurementResult(m.id, evaluateFor(p, ref, m.uPiece, m.heading, t, r.tolAngleDeg));
     go(`#/result/${m.id}${r.pass && app.settings.autoPocket ? '?pk=1' : ''}`);
   };
@@ -93,7 +102,7 @@ export async function resultScreen(params: Record<string, string>, query?: URLSe
   // 방향(자이로) 상태 — 판정 불가일 때 이유와 할 일
   const refHref = p.refPieceId ? `#/measure/${p.refPieceId}?return=${p.id}` : '#/ref';
   // 방향을 모르면 불합격이어도 수정 방향을 줄 수 없다 → 이유와 할 일을 바로 보여 준다 (§18)
-  const lost = !r.pass && !!hd && !hd.known;
+  const lost = !r.pass && !!hd && !hd.known && !m.imported;
   const headingCard = lost
     ? h('div', { class: 'warnbox strong' },
       h('b', null, v === 'UNDET' ? '방향 추적이 끊겨 판정할 수 없습니다' : '수정이 필요하지만, 방향 추적이 끊겨 수정 방향을 안내할 수 없습니다'),
@@ -127,7 +136,7 @@ export async function resultScreen(params: Record<string, string>, query?: URLSe
       h('p', { class: 'hint live-hint' }, '휴대폰을 수평판에 올려 둔 채 「실시간 맞춤」을 누르고 맞추세요. 허용 범위에 들어오면 화면이 초록으로 바뀝니다.'),
       viewer.el);
   };
-  const canGuide = !r.pass && r.steps.length > 0 && hd?.known !== false && !needType;
+  const canGuide = !r.pass && r.steps.length > 0 && hd?.known !== false && !needType && !m.imported;
   if (canGuide) {
     if (heavy) {
       guideCard.append(h('div', { class: 'stopbox' }, h('div', { class: 'stop-ico' }, '⛔'),
@@ -141,16 +150,17 @@ export async function resultScreen(params: Record<string, string>, query?: URLSe
     h('table', { class: 'kv' },
       h('tr', null, h('th', null, '판 기울이기 / 루트 끝 돌리기'), h('td', null, `${fmt(r.cRootDeg, 3)}° / ${fmt(r.cTwistDeg, 3)}°`)),
       h('tr', null, h('th', null, 'ΔX / ΔY'), h('td', null, `${fmt(r.dXdeg, 3)}° / ${fmt(r.dYdeg, 3)}°`)),
-      h('tr', null, h('th', null, '면 기울기 α (기준 / 대상)'), h('td', null, `${fmt(r.alphaRefDeg, 1)}° / ${fmt(r.alphaTgtDeg, 1)}°`)),
+      m.imported ? h('tr', null, h('th', null, '면 기울기 α (대상)'), h('td', null, `${fmt(r.alphaTgtDeg, 1)}°`))
+        : h('tr', null, h('th', null, '면 기울기 α (기준 / 대상)'), h('td', null, `${fmt(r.alphaRefDeg, 1)}° / ${fmt(r.alphaTgtDeg, 1)}°`)),
       hd ? h('tr', null, h('th', null, '휴대폰 방향 (자이로)'), h('td', null, hd.known ? `기준 대비 ${fmt(hd.dPsiDeg, 1)}° · 오차 ±${fmt(hd.uncDeg, 1)}°` : '끊김')) : null,
       r.errBoundDeg !== undefined ? h('tr', null, h('th', null, '방향 때문에 생기는 판정 오차'), h('td', null, `±${fmt(r.errBoundDeg, 3)}°`)) : null,
-      h('tr', null, h('th', null, '마킹선 1° 이탈 시 판정 오차'), h('td', null, `≈ ${fmt(r.sens1degDeg, 3)}°`)),
-      h('tr', null, h('th', null, '관측성 σmin'), h('td', null, `${fmt(r.sigmaMin, 2)}${r.unobservable ? ' (판정 불가 성분 있음)' : ''}`)),
+      m.imported ? null : h('tr', null, h('th', null, '마킹선 1° 이탈 시 판정 오차'), h('td', null, `≈ ${fmt(r.sens1degDeg, 3)}°`)),
+      m.imported ? null : h('tr', null, h('th', null, '관측성 σmin'), h('td', null, `${fmt(r.sigmaMin, 2)}${r.unobservable ? ' (판정 불가 성분 있음)' : ''}`)),
       r.tipMm !== undefined ? h('tr', null, h('th', null, 'normal 부재 끝단'), h('td', null, `${fmt(r.tipMm, 1)} mm`)) : null),
     r.notes.length ? h('ul', { class: 'notes' }, r.notes.map((n) => h('li', null, n))) : null,
     flagsEl);
 
-  return screen(`${p.pieceNo}  ${pp.block.blockNo}`, back, meta, verdict,
+  return screen(`${p.pieceNo}  ${pp.block.blockNo}`, back, meta, importedBox, verdict,
     typeArea,
     headingCard,
     canGuide ? guideCard : null,

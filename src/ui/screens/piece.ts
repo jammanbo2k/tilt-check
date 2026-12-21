@@ -40,7 +40,7 @@ export async function blockReference(blockId: string): Promise<Piece | undefined
   return (await listPieces(blockId)).find((p) => p.role === 'REFERENCE');
 }
 
-function standardPieceFields(): Pick<Piece, 'alignCode' | 'root' | 'axesConfirmed'> {
+export function standardPieceFields(): Pick<Piece, 'alignCode' | 'root' | 'axesConfirmed'> {
   const s = app.settings;
   return {
     alignCode: s.standardAlign,
