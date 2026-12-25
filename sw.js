@@ -1,6 +1,7 @@
 // 서비스워커 (build.mjs가 버전·파일 목록을 채움) — 앱 셸 전체 프리캐시, 캐시 우선
-const VERSION = 'e970027af3bd';
-const CACHE = 'tilt-check-' + VERSION;
+const VERSION = 'b255c75329ce';
+const PREFIX = self.registration.scope.includes('/beta/') ? 'tc-beta-' : 'tilt-check-'; // 시험판은 정식판 캐시를 지우지 않게
+const CACHE = PREFIX + VERSION;
 const FILES = ["./","./app.js","./icons/icon-192.png","./icons/icon-512.png","./icons/icon.svg","./index.html","./manifest.webmanifest","./styles.css"];
 
 self.addEventListener('install', (e) => {
@@ -10,7 +11,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('tilt-check-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
