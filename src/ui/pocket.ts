@@ -29,22 +29,11 @@ function ringSvg(): SVGSVGElement {
 
 /** 왜 잠겼는지 (화면 안내 문구가 달라짐) */
 export type PocketReason = 'ref' | 'pass' | 'manual';
-const REASON: Record<PocketReason, { badge?: string; head: string; line: string; title: string }> = {
+const REASON: Record<PocketReason, { badge?: string; head: string; title: string }> = {
   // 기준을 재자마자 잠겨서 놀라 바로 푸는 일이 많아, 정상 동작이고 이동한 뒤에 풀라고 먼저 알린다 (v1.9.1)
-  ref: {
-    badge: '✓ 기준 측정 완료', head: '정상입니다. 이대로 브라켓까지 이동하세요',
-    line: '휴대폰 방향을 이어받는 중이라 자동으로 잠갔습니다. 앱을 켠 채 주머니에 넣고 가세요.',
-    title: '측정할 브라켓에 도착하면 화면을 길게 누르세요',
-  },
-  pass: {
-    badge: '✓ 합격', head: '다음 브라켓으로 이동하세요',
-    line: '앱을 켠 채 들고 가야 방향이 이어집니다.',
-    title: '다음 브라켓에 도착하면 화면을 길게 누르세요',
-  },
-  manual: {
-    head: '앱을 켠 채 브라켓으로 이동하세요', line: '휴대폰 방향을 이어받는 중입니다.',
-    title: '도착하면 화면을 길게 누르세요',
-  },
+  ref: { badge: '✓ 기준 완료', head: '정상입니다. 브라켓으로 가세요', title: '도착하면 길게 누르세요' },
+  pass: { badge: '✓ 합격', head: '다음 브라켓으로 가세요', title: '도착하면 길게 누르세요' },
+  manual: { head: '브라켓으로 가세요', title: '도착하면 길게 누르세요' },
 };
 
 export async function enterPocketMode(reason: PocketReason = 'manual') {
@@ -55,22 +44,20 @@ export async function enterPocketMode(reason: PocketReason = 'manual') {
   await keepAwake(true);
   const R = REASON[reason];
   const title = h('div', { class: 'pk-title' }, R.title);
-  const sub = h('div', { class: 'pk-sub' }, '원이 다 차면 잠금이 풀립니다');
   const ring = ringSvg();
   overlay = h('div', { class: `pocket pk-${reason}`, role: 'dialog', 'aria-label': `주머니 모드: ${R.head}. ${R.title}` },
-    h('div', { class: 'pk-lock' }, '🔒 터치 잠김 · 주머니 모드'),
+    h('div', { class: 'pk-lock' }, '🔒 화면 잠김 · 화면을 끄지 마세요'),
     h('div', { class: 'pk-msg' },
       R.badge ? h('div', { class: 'pk-badge' }, R.badge) : null,
-      h('div', { class: 'pk-head' }, R.head),
-      h('div', { class: 'pk-line' }, R.line)),
-    ring, title, sub);
+      h('div', { class: 'pk-head' }, R.head)),
+    ring, title);
   let held: any = null;
   let msgT: any = null;
   const reset = (early: boolean) => {
     if (held) { clearTimeout(held); held = null; }
     overlay?.classList.remove('holding');
     if (early) {
-      title.textContent = reason === 'manual' ? '조금 더 길게 누르세요' : '아직 이동 중이면 그대로 두세요';
+      title.textContent = '조금 더 길게 누르세요';
       clearTimeout(msgT);
       msgT = setTimeout(() => { title.textContent = R.title; }, 2200);
     }
@@ -122,5 +109,5 @@ export function schedulePocket(ms: number, targetHash: string, reason: PocketRea
 
 /** 주머니 모드 버튼 */
 export function pocketButton(_rm?: Measurement): HTMLElement {
-  return h('button', { class: 'btn small', onclick: () => void enterPocketMode('manual') }, '주머니 모드');
+  return h('button', { class: 'btn small', onclick: () => void enterPocketMode('manual') }, '화면 잠그고 이동');
 }

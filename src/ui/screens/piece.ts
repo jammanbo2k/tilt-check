@@ -5,7 +5,7 @@ import { linkLine } from '../headingStatus';
 import { pocketButton, isPocket, pocketSoon } from '../pocket';
 import { pieceKey, parsePieceName, makePieceName, LEVELS, LEVEL_LABEL, Level } from '../../db/pieceName';
 import { BRACKET_DIMS } from '../../db/types';
-import { verdictOfM, verdictText, VERDICT_BADGE, VERDICT_ICO, VERDICT_CLS, thetaText } from '../verdict';
+import { verdictOfM, verdictText, VERDICT_BADGE, VERDICT_ICO, VERDICT_CLS, simpleTheta } from '../verdict';
 import { app, ageText } from '../state';
 import {
   listHulls, listBlocks, listPieces, findOrCreateHull, findOrCreateBlock, findPiece, savePiece, getPiece,
@@ -86,15 +86,13 @@ export async function blockScreen(_p: any, q: URLSearchParams): Promise<HTMLElem
     const hh = await findOrCreateHull(hn);
     await findOrCreateBlock(hh.id, bn);
     await saveSettings({ lastHullNo: hn, lastBlockNo: bn });
-    toast(`작업 블록: ${hn} / ${bn}`, 'ok');
     go(next);
   };
   return screen('작업 블록', '#/',
     h('div', { class: 'card' },
       h('datalist', { id: 'hull-list' }, hulls.map((x) => h('option', { value: x.hullNo }))),
-      h('p', { class: 'hint' }, '한 번 정하면 다른 블록으로 옮길 때까지 계속 씁니다.'),
       h('div', { class: 'grid2f' }, field('호선', hull), field('블록', block)),
-      h('button', { class: 'btn primary big', onclick: () => save(hull.value, block.value) }, '이 블록으로 작업')),
+      h('button', { class: 'btn primary big', onclick: () => save(hull.value, block.value) }, '확인')),
     recent.length ? h('div', { class: 'card' }, h('h3', null, '최근 블록'),
       recent.slice(0, 8).map((r) => h('button', { class: 'list-item as-btn', onclick: () => save(r.hull.hullNo, r.block.blockNo) },
         h('b', null, `${r.hull.hullNo} / ${r.block.blockNo}`), h('span', { class: 'muted' }, '선택')))) : null);
@@ -137,7 +135,7 @@ export async function targetEntry(): Promise<HTMLElement> {
   const blockLabel = `${wb.hull.hullNo}  ${wb.block.blockNo}`;
   if (!ref || !refMeas) {
     return tabScreen('target', '대상 측정', {}, blockCard(blockLabel, '#/target'),
-      h('div', { class: 'card' }, h('h3', null, '이 블록의 기준을 먼저 재세요'), h('p', { class: 'muted' }, '대상 PIECE는 같은 블록의 기준과 비교합니다.'),
+      h('div', { class: 'card' }, h('h3', null, '기준을 먼저 측정하세요'),
         h('a', { class: 'btn primary big', href: '#/ref' }, '기준 측정')));
   }
   const all = await listPieces(wb.block.id);
@@ -150,10 +148,10 @@ export async function targetEntry(): Promise<HTMLElement> {
   const input = h('input', { class: 'piece-input', placeholder: '번호', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'off', enterkeyhint: 'go', 'aria-label': `PIECE 번호 (${prefix} 뒤 숫자)` }) as HTMLInputElement;
   // 위치 기본값: 마지막으로 잰 브라켓과 같은 위치 (같은 높이의 프레임을 이어서 재는 경우가 많음)
   let level: Level = (targets[0] && parsePieceName(targets[0].pieceNo)?.level) || '';
-  const preview = h('b', { class: 'piece-preview' });
+  const goBtn = h('button', { class: 'btn primary big entry-go', onclick: () => start(nameNow()) }, '측정') as HTMLButtonElement;
   const nameNow = () => { const n = input.value.replace(/[^0-9]/g, ''); return n ? makePieceName(prefix, n, level) : ''; };
   const refresh = () => {
-    preview.textContent = nameNow() || `${prefix}○○${level}`;
+    goBtn.textContent = nameNow() ? `${nameNow()} 측정` : '측정';
     levelBtns.forEach((b) => { const on = b.dataset.level === level; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   };
   const levelBtns = LEVELS.map((lv) => {
@@ -180,24 +178,22 @@ export async function targetEntry(): Promise<HTMLElement> {
   refresh();
   // 기준 측정 직후에는 곧 주머니 모드가 되므로 자판을 띄우지 않는다 (v1.9.1)
   setTimeout(() => { if (!suggestion && !isPocket() && !pocketSoon()) input.focus(); }, 60);
-  const rows = await Promise.all(targets.slice(0, 30).map(async (t) => {
+  const rows = await Promise.all(targets.slice(0, 5).map(async (t) => {
     const last = (await measurementsOf(t.id)).filter((m) => m.result).pop();
     return h('a', { class: 'res-row', href: last ? `#/result/${last.id}` : `#/measure/${t.id}` },
       h('span', { class: `res-ico ${!last ? 'r' : VERDICT_CLS[verdictOfM(last)]}` }, !last ? '·' : VERDICT_ICO[verdictOfM(last)]),
       h('div', null, h('b', null, t.pieceNo, t.bracketType ? h('span', { class: 'type-tag' }, BRACKET_DIMS[t.bracketType].code) : null), h('span', { class: 'when' }, last ? ageText(Date.now() - last.createdAt) : '측정 전')),
-      h('div', { class: 'val' }, last ? thetaText(last.result!) : '', h('small', null, !last ? '' : verdictText(last))));
+      h('div', { class: 'val' }, last ? h('b', null, verdictText(last)) : '', last && verdictOfM(last) !== 'UNDET' ? h('small', null, simpleTheta(last.result!)) : null));
   }));
-  return tabScreen('target', '대상 측정', {}, blockCard(blockLabel, '#/target'),
+  return tabScreen('target', '브라켓 측정', {}, blockCard(blockLabel, '#/target'),
     h('div', { class: 'piece-entry' },
-      h('label', { class: 'flabel' }, 'PIECE 번호'),
+      h('label', { class: 'flabel' }, '브라켓 번호'),
       h('div', { class: 'piece-field' }, h('span', { class: 'piece-prefix' }, prefix), input),
       h('div', { class: 'piece-level' }, h('span', { class: 'flabel' }, '위치'), h('div', { class: 'segbar' }, levelBtns)),
-      h('div', { class: 'piece-name-line' }, h('span', null, 'PIECE'), preview),
-      suggestion ? h('button', { class: 'next-chip', onclick: () => start(suggestion) }, h('span', null, '다음 번호'), h('b', null, suggestion)) : null,
-      h('button', { class: 'btn primary big', onclick: () => start(nameNow()) }, '확인'),
-      h('span', { class: 'hint', style: { textAlign: 'center' } }, `기준 측정 ${ageText(Date.now() - refMeas.createdAt)} · 유효 ${app.settings.refValidityMin}분`)),
-    linkLine(refMeas, () => pocketButton(refMeas)),
-    rows.length ? h('div', { class: 'section-title' }, `이 블록의 PIECE ${targets.length}개`) : null,
+      goBtn,
+      suggestion ? h('button', { class: 'next-chip', onclick: () => start(suggestion) }, h('span', null, '다음 번호'), h('b', null, suggestion)) : null),
+    linkLine(refMeas, undefined, true),
+    rows.length ? h('div', { class: 'section-title' }, '최근') : null,
     rows.length ? h('div', { class: 'card' }, rows) : null);
 }
 
@@ -254,9 +250,9 @@ export async function pieceDetailScreen(params: Record<string, string>): Promise
       h('div', null,
         h('b', null, KIND_LABEL[m.kind]),
         h('div', { class: 'muted' }, `${new Date(m.createdAt).toLocaleString()} · ${m.inspector}`),
-        m.qualityFlags.length ? h('div', { class: 'flags' }, m.qualityFlags.map((f) => h('span', { class: 'flag' }, QUALITY_FLAG_LABEL[f] ?? f))) : null),
-      r ? h('div', { class: 'right' }, badge(verdictText(m), VERDICT_BADGE[verdictOfM(m)]), h('div', { class: 'muted' }, `θ ${thetaText(r)}`))
-        : h('div', { class: 'right' }, h('div', null, `α ${fmt(m.alphaDeg, 1)}°`), m.driftDeg !== undefined ? h('div', { class: 'muted' }, `드리프트 ${fmt(m.driftDeg, 3)}°`) : null));
+        null),
+      r ? h('div', { class: 'right' }, badge(verdictText(m), VERDICT_BADGE[verdictOfM(m)]), h('div', { class: 'muted' }, simpleTheta(r)))
+        : h('div', { class: 'right muted' }, `기울기 ${fmt(m.alphaDeg, 0)}°`));
   });
   const extra: HTMLElement[] = [];
   if (p.role === 'REFERENCE') {
@@ -272,7 +268,7 @@ export async function pieceDetailScreen(params: Record<string, string>): Promise
       lr ? h('table', { class: 'kv' },
         h('tr', null, h('th', null, '측정'), h('td', null, `${ageText(Date.now() - lr.createdAt)} (유효 ${app.settings.refValidityMin}분)`)),
         h('tr', null, h('th', null, '면 기울기 α'), h('td', null, `${fmt(lr.alphaDeg, 2)}°`)),
-        h('tr', null, h('th', null, '마킹선 1° 이탈 시 오차'), h('td', null, `≈ ${fmt(alignSensitivityDeg(lr.alphaDeg), 3)}°`))) : h('p', { class: 'muted' }, '아직 기준 측정이 없습니다.')),
+        null) : h('p', { class: 'muted' }, '아직 기준 측정이 없습니다.')),
       h('div', { class: 'card' }, h('h3', null, `이 블록의 대상 PIECE (${tg.length})`), tgEls.length ? tgEls : h('p', { class: 'muted' }, '없음')));
   } else if (p.root) {
     extra.push(h('div', { class: 'card' }, h('h3', null, '루트선'),
@@ -290,7 +286,7 @@ export async function pieceDetailScreen(params: Record<string, string>): Promise
     h('div', { class: 'card' }, h('h3', null, `측정 이력 (${ms.length})`), items.length ? items : h('p', { class: 'muted' }, '없음')),
     h('div', { class: 'sticky-actions' },
       p.role === 'REFERENCE'
-        ? h('a', { class: 'btn primary big', href: `#/measure/${p.id}` }, ms.length ? '기준 재측정' : '기준 측정')
+        ? h('a', { class: 'btn primary big', href: `#/measure/${p.id}` }, ms.length ? '기준 다시 측정' : '기준 측정')
         : h('div', { class: 'row gap' },
           h('a', { class: 'btn primary', href: `#/measure/${p.id}` }, hasTgt ? '다시 측정' : '측정'),
           hasTgt ? h('a', { class: 'btn', href: `#/live/${p.id}` }, '실시간 맞춤') : null)));

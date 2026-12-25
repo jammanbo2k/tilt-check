@@ -5,7 +5,7 @@ import { sensors } from '../sensor/hub';
 import { BREAK_REASON_LABEL } from '../sensor/heading';
 import { CODE_LABEL, KIND_LABEL, QUALITY_FLAG_LABEL, type Measurement, type Piece } from '../db/types';
 
-export const APP_VERSION = '1.11.0';
+export const APP_VERSION = '1.12.0';
 
 export function reportText(m: Measurement, p: Piece, path: string): string {
   const r = m.result;
@@ -25,16 +25,14 @@ export function reportText(m: Measurement, p: Piece, path: string): string {
   ].filter(Boolean).join('\n');
 }
 
-export function reportCard(m: Measurement, p: Piece, path: string): HTMLElement {
-  return h('details', { class: 'card more' },
-    h('summary', null, '결과가 이상해요'),
-    h('p', { class: 'hint' }, '담당자에게 보낼 측정 정보를 한 번에 복사합니다. 측정자 이름과 사진은 들어가지 않습니다.'),
-    h('button', { class: 'btn', onclick: async () => {
-      const text = reportText(m, p, path);
-      try {
-        if (navigator.share) { await navigator.share({ title: 'TILT CHECK 측정 문의', text }); return; }
-        await navigator.clipboard.writeText(text);
-        toast('복사했습니다. 메신저에 붙여 넣으세요.', 'ok');
-      } catch (e: any) { if (e?.name !== 'AbortError') toast('복사하지 못했습니다. 화면을 캡처해 보내 주세요.', 'warn'); }
-    } }, '정보 보내기'));
+/** 「자세히」 안의 문의 버튼 */
+export function reportBlock(m: Measurement, p: Piece, path: string): HTMLElement {
+  return h('button', { class: 'btn report-btn', onclick: async () => {
+    const text = reportText(m, p, path);
+    try {
+      if (navigator.share) { await navigator.share({ title: 'TILT CHECK 측정 문의', text }); return; }
+      await navigator.clipboard.writeText(text);
+      toast('복사했습니다. 메신저에 붙여 넣으세요.', 'ok');
+    } catch (e: any) { if (e?.name !== 'AbortError') toast('화면을 캡처해 담당자에게 보내세요.', 'warn'); }
+  } }, '결과가 이상해요 · 담당자에게 보내기');
 }

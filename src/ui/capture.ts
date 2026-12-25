@@ -7,7 +7,7 @@ import { applyCalibration, offsetMatrix } from '../math/calibration';
 import { plateSnap } from '../sensor/heading';
 import { deviceToPiece, AlignCode } from '../math/frames';
 import { pieceAngles } from '../math/compare';
-import { V3 } from '../math/vec';
+import { V3, angleBetweenDeg } from '../math/vec';
 import { MeasPoint } from '../db/types';
 import { app } from './state';
 
@@ -17,6 +17,8 @@ export interface CaptureOpts {
   autoCapture?: boolean;
   buttonLabel?: string;
   manualStart?: boolean; // true: 「측정」을 눌러야 안정 판정·자동 캡처를 시작 (대상 측정, v1.10)
+  needLift?: boolean; // 떼었다가 다시 놓은 것을 확인한 뒤에 잰다 (기준 두 번 놓기, §27)
+  onSkip?: () => void; // needLift 때 오래 기다리면 '한 번만 재기'
   onCapture: (pt: MeasPoint, relaxed: boolean) => void;
 }
 
@@ -38,18 +40,18 @@ export function captureWidget(o: CaptureOpts) {
   let lastUi = 0;
 
   const C = 2 * Math.PI * 54;
-  const ring = h('div', { class: 'ring', html: `<svg viewBox="0 0 132 132" aria-hidden="true"><circle class="rt" cx="66" cy="66" r="54"/><circle class="rp" cx="66" cy="66" r="54" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${C.toFixed(1)}"/></svg><div class="rc"><b>–</b><small>안정도</small></div>` });
+  const ring = h('div', { class: 'ring', html: `<svg viewBox="0 0 132 132" aria-hidden="true"><circle class="rt" cx="66" cy="66" r="54"/><circle class="rp" cx="66" cy="66" r="54" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${C.toFixed(1)}"/></svg><div class="rc"><b>–</b><small></small></div>` });
   const rp = ring.querySelector('.rp') as SVGCircleElement;
   const rcB = ring.querySelector('.rc b') as HTMLElement;
-  const rcS = ring.querySelector('.rc small') as HTMLElement;
   const state = h('div', { class: 'stab-state', role: 'status', 'aria-live': 'polite' }, '센서 값을 받는 중');
   const sub = h('div', { class: 'sub-read' }, ' ');
   const warn = h('div', { class: 'warnbox', style: { display: 'none', gridColumn: '1 / -1', marginTop: '6px' } },
-    h('b', null, '30초가 지나도 멈춘 상태가 안 됩니다'),
-    h('p', null, '주변 진동(그라인딩·크레인·해머링)이나 휴대폰 흔들림을 확인하세요.'),
-    h('button', { class: 'btn warn', onclick: () => { relaxed = true; tracker.cfg = { ...cfg, motionThrDeg: cfg.motionThrDeg * 3, semThrDeg: cfg.semThrDeg * 3 }; warn.style.display = 'none'; } }, '조건을 완화해 측정 (기록에 표시)'));
+    h('b', null, '흔들림이 멈추지 않습니다'),
+    h('p', null, '주변 진동이 멈춘 뒤 측정하세요.'),
+    h('button', { class: 'btn warn', onclick: () => { relaxed = true; tracker.cfg = { ...cfg, motionThrDeg: cfg.motionThrDeg * 3, semThrDeg: cfg.semThrDeg * 3 }; warn.style.display = 'none'; } }, '그래도 측정'));
   const autoOn = o.autoCapture ?? s.autoCapture;
   const btn = h('button', { class: `btn ${autoOn ? '' : 'primary'} big`, disabled: true, onclick: () => doCapture() }, o.buttonLabel ?? (autoOn ? '바로 캡처' : '캡처'));
+  if (autoOn) btn.classList.add('cap-now'); // 자동으로 잡히므로 화면에서는 숨김
   // 주머니 모드가 풀린 뒤에는 휴대폰을 손에 든 채 잘못 잡히지 않게, 놓고 나서 직접 시작한다 (v1.9.1)
   let armed = true;
   const startBtn = h('button', { class: 'btn primary big cap-start', style: { display: 'none' }, onclick: () => arm() }, '측정');
@@ -63,13 +65,13 @@ export function captureWidget(o: CaptureOpts) {
     armed = false;
     win.reset(); tracker.reset(); setRing(0); rcB.textContent = '–';
     btn.style.display = 'none'; startBtn.style.display = '';
-    state.textContent = '브라켓에 놓고 「측정」을 누르세요'; state.className = 'stab-state mid';
+    state.textContent = '놓고 「측정」을 누르세요'; state.className = 'stab-state mid';
     sub.textContent = ' ';
   };
   const el = h('div', { class: 'capture' }, ring, h('div', { class: 'cap-side' }, state, sub), warn, btn, startBtn);
   // 가파른 면에서는 손을 떼면 미끄러지므로 안내를 바꾼다 (§26)
   let steep = false;
-  const holdText = () => (steep ? '면에 밀착해 누른 채 움직이지 마세요' : '손을 떼고 기다리세요');
+  const holdText = () => (steep ? '꼭 누르고 기다리세요' : '손을 떼고 기다리세요');
   const setRing = (p: number) => { rp.style.strokeDashoffset = String(C * (1 - p)); };
 
   function current(): { raw: V3; corr: V3 } | null {
@@ -85,18 +87,31 @@ export function captureWidget(o: CaptureOpts) {
     captured = true;
     const corr = o.useCal === false ? st.mean : applyCalibration(st.mean, app.cal);
     const pt: MeasPoint = { uRaw: st.mean, uCorr: corr, samples: st.n, stdDeg: st.stdDeg, semDeg: st.semDeg, durationS: (performance.now() - startedAt) / 1000, heading: platedSnapshot(st.mean, o.useCal !== false) };
-    beep('ok', s.sound);
-    vibrate([60, 40, 60]);
+    beep('tick', s.sound);
+    vibrate(40);
     btn.disabled = true;
     setRing(1);
     rcB.textContent = '✓';
-    rcS.textContent = '완료';
     el.classList.add('done');
     state.textContent = '측정 완료';
     state.className = 'stab-state done';
     o.onCapture(pt, relaxed);
   }
 
+  // 떼었다가 다시 놓기 기다림: 자세가 4° 넘게 바뀌거나 크게 흔들리면 떼었다고 본다
+  let waitLift = !!o.needLift;
+  let u0: V3 | null = null;
+  let jolts = 0;
+  let skipT = 0;
+  const skipBtn = h('button', { class: 'btn big', style: { display: 'none' }, onclick: () => o.onSkip?.() }, '한 번만 측정');
+  if (waitLift) {
+    armed = false;
+    btn.style.display = 'none';
+    el.classList.add('lift-now');
+    el.append(skipBtn);
+    state.textContent = '떼었다가 같은 자리에 다시 놓으세요'; state.className = 'stab-state mid';
+    skipT = window.setTimeout(() => { if (waitLift) skipBtn.style.display = ''; }, 12_000);
+  }
   let pocketPaused = false;
   const unsub = sensors.subscribe((a, t) => {
     if (captured) return;
@@ -106,6 +121,14 @@ export function captureWidget(o: CaptureOpts) {
       return;
     }
     if (pocketPaused) { pocketPaused = false; disarm(); return; }
+    if (waitLift) {
+      const m = Math.hypot(a[0], a[1], a[2]) || 1;
+      const u: V3 = [a[0] / m, a[1] / m, a[2] / m];
+      u0 ??= u;
+      if (Math.abs(m / g0 - 1) > 0.08) jolts++;
+      if (angleBetweenDeg(u, u0) > 4 || jolts >= 4) { waitLift = false; skipBtn.style.display = 'none'; el.classList.remove('lift-now'); arm(); }
+      return;
+    }
     if (!armed) return;
     win.push(a, t);
     if (t - lastUi < 120) return;
@@ -117,7 +140,7 @@ export function captureWidget(o: CaptureOpts) {
       const u = o.align ? deviceToPiece(cur.corr, o.align) : cur.corr;
       const pa = pieceAngles(u);
       steep = pa.alpha > 20 && pa.alpha < 160;
-      sub.textContent = `면 기울기 ${fmt(pa.alpha, 2)}° · 샘플 ${st.n}${st.rejected ? ` (흔들림 제외 ${st.rejected})` : ''}`;
+      sub.dataset.alpha = pa.alpha.toFixed(2); // 화면에는 보이지 않음 (진단용)
     }
     setRing(stab.progress);
     rcB.textContent = stab.stable ? `${Math.round(stab.progress * 100)}` : '–';
@@ -141,8 +164,8 @@ export function captureWidget(o: CaptureOpts) {
 
   return {
     el,
-    destroy: () => unsub(),
-    reset: () => { captured = false; armed = !o.manualStart; startBtn.style.display = armed ? 'none' : ''; btn.style.display = armed ? '' : 'none'; win.reset(); tracker.reset(); startedAt = performance.now(); setRing(0); rcB.textContent = '–'; rcS.textContent = '안정도'; el.classList.remove('done'); state.textContent = '센서 값을 받는 중'; state.className = 'stab-state'; },
+    destroy: () => { clearTimeout(skipT); unsub(); },
+    reset: () => { captured = false; armed = !o.manualStart; startBtn.style.display = armed ? 'none' : ''; btn.style.display = armed ? '' : 'none'; win.reset(); tracker.reset(); startedAt = performance.now(); setRing(0); rcB.textContent = '–'; el.classList.remove('done'); state.textContent = '센서 값을 받는 중'; state.className = 'stab-state'; },
     current,
   };
 }

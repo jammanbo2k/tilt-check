@@ -70,6 +70,24 @@ export function ask(title: string, body: string | Node, buttons: { label: string
 }
 
 // ── 피드백 ──
+/** 결과 소리·진동: 글을 읽지 않아도 구분되게. 합격 = 높게 두 번, 수정 = 낮게 길게, 다시 = 짧게 세 번 */
+export function verdictTone(kind: 'pass' | 'fail' | 'again', enabled = true) {
+  vibrate(kind === 'pass' ? [80, 60, 80] : kind === 'fail' ? [600] : [80, 80, 80, 80, 80]);
+  if (!enabled) return;
+  try {
+    audio ??= new (window.AudioContext || (window as any).webkitAudioContext)();
+    const ctx = audio;
+    const tone = (f: number, at: number, len: number) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = f; g.gain.value = 0.25;
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + len);
+    };
+    if (kind === 'pass') { tone(880, 0, 0.14); tone(1320, 0.18, 0.24); }
+    else if (kind === 'fail') tone(262, 0, 0.7);
+    else for (let i = 0; i < 3; i++) tone(587, i * 0.2, 0.1);
+  } catch { /* noop */ }
+}
 let audio: AudioContext | null = null;
 export function beep(kind: 'ok' | 'warn' | 'tick' = 'ok', enabled = true) {
   if (!enabled) return;

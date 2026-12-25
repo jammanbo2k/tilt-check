@@ -8,7 +8,7 @@ import { towerPlanSVG, towerPlacement, placementText, MEMBER_NAME } from '../../
 import { saveSettings, saveDevice, listHulls, listBlocks, invalidateSettings } from '../../db/repo';
 import { clearAll } from '../../db/idb';
 import { Settings } from '../../db/types';
-import { buildRows, buildLog, buildCurrentExport, currentXLSX, currentCSV, toCSV, EXPORT_HEADERS, backupJSON, restoreJSON, importLogFile, download } from '../../export/export';
+import { buildRows, buildLog, buildCurrentExport, currentXLSX, currentCSV, toCSV, EXPORT_HEADERS, backupJSON, backupName, restoreJSON, importLogFile, download } from '../../export/export';
 import { OPTIONAL_COLS, OptionalCol, summaryLine } from '../../export/current';
 import { prepareImage } from '../../export/images';
 import { runSync, pendingCount } from '../../sync/sync';
@@ -113,7 +113,7 @@ export async function settingsScreen(): Promise<HTMLElement> {
     from: from.value ? new Date(from.value + 'T00:00:00').getTime() : undefined,
     to: to.value ? new Date(to.value + 'T23:59:59').getTime() : undefined,
   });
-  const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  const stamp = () => backupName().replace(/\D/g, ''); // 휴대폰 현지 시각 (전에는 국제 표준시라 9시간 어긋남)
   // §23: 호선+블록+PIECE마다 현재 유효한 최종 측정 1건만 내보낸다 (원본 기록은 그대로)
   const optBoxes = OPTIONAL_COLS.map((c) => {
     const i = h('input', { type: 'checkbox', checked: (s.exportOptionalCols ?? []).includes(c) }) as HTMLInputElement;
@@ -199,48 +199,50 @@ export async function settingsScreen(): Promise<HTMLElement> {
     if (r.error) toast(r.error, 'err', 5000); else toast(`보냄 ${r.pushed} · 받음 ${r.pulled}`, 'ok');
   } }, '지금 동기화');
 
+  const saveBtn = () => h('button', { class: 'btn primary big', onclick: save }, '저장');
+  const refDbl = h('input', { type: 'checkbox', checked: s.refDouble, onchange: () => void saveSettings({ refDouble: refDbl.checked }) }) as HTMLInputElement;
   return tabScreen('settings', '설정', {},
-    h('div', { class: 'card' }, h('h3', null, '측정자·기기'),
-      field('측정자', insp), field('기기 이름', devName),
-      field('장착 프로파일', prof, '프로파일을 바꾸면 그 프로파일의 보정값을 씁니다.'), field('프로파일 추가', profNew),
-      h('label', { class: 'check' }, auto, h('span', null, '안정되면 자동 캡처')),
-      h('label', { class: 'check' }, sound, h('span', null, '소리 알림')),
-      h('label', { class: 'check' }, autoPk, h('span', null, '측정 후 자동 주머니 모드 (기준 측정 직후, 브라켓 합격 3초 뒤)')),
-      field('PIECE 번호 앞부분', prefixEl, '대상 측정에서는 이 뒤에 프레임 번호를 넣고 위치(없음·상·중·하)를 고릅니다 (기본 FR).')),
-    h('div', { class: 'card' }, h('h3', null, '회사 표준 정렬'),
-      h('p', { class: 'hint' }, '새로 등록되는 모든 PIECE에 적용됩니다 (이미 측정한 PIECE는 그대로).'),
-      h('div', { class: 'flabel' }, 'normal 부재에 밀착하는 휴대폰 변'), h('div', { class: 'segbar wrap' }, alignBtns),
-      h('div', { class: 'flabel' }, '루트변 (외판 접촉 변)'), h('div', { class: 'segbar wrap' }, edgeBtns),
-      stdPrev, stdText),
-    h('div', { class: 'card' }, h('h3', null, '허용치'), h('div', { class: 'grid2f' }, numEls.filter((_, i) => BASIC.includes(nums[i][0])))),
-    h('details', { class: 'card more' }, h('summary', null, '고급 측정 조건 (보통 바꿀 필요 없음)'), h('div', { class: 'grid2f' }, numEls.filter((_, i) => !BASIC.includes(nums[i][0])))),
-    h('details', { class: 'card more' }, h('summary', null, '번호 형식 검사 (정규식)'), field('호선', rxEls[0]), field('블록', rxEls[1]), field('PIECE', rxEls[2])),
-    h('div', { class: 'card' }, h('h3', null, '동기화'),
-      field('서버 주소', url, '규격: docs/sync-api.yaml'), field('토큰', token),
-      h('p', { class: 'muted' }, `대기 ${pend}건 · 마지막 동기화 ${s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleString() : '없음'}`), syncBtn),
-    h('button', { class: 'btn primary big', style: { marginBottom: '12px' }, onclick: save }, '설정 저장'),
-    h('div', { class: 'card' }, h('h3', null, '내보내기'),
-      h('p', { class: 'hint' }, '호선+블록+PIECE마다 현재 유효한 최종 측정 1건만 내보냅니다. 이전 측정은 측정 횟수·최초 측정 일시로만 남고, 원본 기록은 앱에 그대로 있습니다.'),
-      h('div', { class: 'grid2f' }, scopeHull, scopeBlock, field('시작일', from), field('종료일', to)),
-      h('label', { class: 'check' }, photoBox, h('span', null, '엑셀에 근거 사진 넣기 (해당 브라켓 행)')),
-      h('details', { class: 'more-inline' }, h('summary', null, '추가 열 (옵션)'), h('div', { class: 'opt-cols' }, optBoxes)),
-      h('div', { class: 'row gap' }, h('button', { class: 'btn primary', onclick: () => exp('xlsx') }, '엑셀(XLSX)'), h('button', { class: 'btn', onclick: () => exp('csv') }, 'CSV')),
+    h('div', { class: 'card' },
+      field('측정자', insp), field('케이스', prof),
+      h('label', { class: 'check' }, sound, h('span', null, '소리')),
+      saveBtn()),
+    h('div', { class: 'card' }, h('h3', null, '보정'),
+      h('p', { class: 'hint' }, '케이스를 바꾸거나 떨어뜨렸으면 다시 하세요.'),
+      h('a', { class: 'btn', href: '#/calibrate' }, '보정 (30초)')),
+    h('div', { class: 'card' }, h('h3', null, '기록'),
+      h('button', { class: 'btn big', onclick: () => exp('xlsx') }, '엑셀로 내보내기'),
+      h('button', { class: 'btn big', onclick: async () => { download(await backupJSON(), backupName()); await saveSettings({ lastExportAt: Date.now() }); toast('「다운로드」 폴더에 저장했습니다.', 'ok'); } }, '기록 저장 (백업)'),
       expLog,
-      h('details', { class: 'more-inline' }, h('summary', null, '원본 로그 (전체 이력, 점검용)'),
-        h('p', { class: 'hint' }, '측정 1건 = 1행, 이력을 모두 포함합니다.'),
-        h('button', { class: 'btn small', onclick: expRaw }, '원본 로그 CSV'))),
-    h('div', { class: 'card' }, h('h3', null, '백업·복원'),
-      h('button', { class: 'btn', onclick: async () => { download(await backupJSON(), `tilt-check_backup_${stamp()}.json`); await saveSettings({ lastExportAt: Date.now() }); } }, '전체 백업 (JSON)'),
-      field('백업 파일 복원', restoreIn),
-      field('내보낸 엑셀·CSV에서 기록 되살리기', importIn, '이 앱에서 내보낸 엑셀(원본 로그·측정 결과)이나 CSV를 고르세요. 값만 되살아나며, 되살린 기준으로는 새 측정을 하지 않습니다. 같은 파일을 다시 넣어도 늘지 않습니다.')),
-    h('div', { class: 'card' }, h('h3', null, '진단'), h('a', { class: 'btn', href: '#/diag' }, '진단 메뉴 열기')),
-    h('div', { class: 'card danger-zone' }, h('h3', null, '데이터 초기화'),
-      h('button', { class: 'btn danger', onclick: async () => {
-        const v = await ask('모든 데이터 삭제', '이 기기의 모든 측정·PIECE·보정·설정을 지웁니다. 먼저 백업하세요.', [{ label: '삭제', value: 'y', kind: 'danger' }, { label: '취소', value: '' }]);
-        if (v !== 'y') return;
-        await clearAll();
-        location.reload();
-      } }, '모든 데이터 삭제')));
+      h('details', { class: 'more-inline' }, h('summary', null, '기록 되살리기'),
+        field('저장한 기록 (백업 파일)', restoreIn), field('엑셀·CSV', importIn, '값만 되살아납니다.'))),
+    h('details', { class: 'card more admin' }, h('summary', null, '관리자 설정'),
+      h('h3', null, '허용치'), h('div', { class: 'grid2f' }, numEls.filter((_, i) => BASIC.includes(nums[i][0]))),
+      h('label', { class: 'check' }, refDbl, h('span', null, '기울어진 블록은 기준을 두 번 놓아 확인')),
+      h('label', { class: 'check' }, auto, h('span', null, '안정되면 자동으로 측정')),
+      h('label', { class: 'check' }, autoPk, h('span', null, '잰 뒤 자동으로 화면 잠금 (주머니 모드)')),
+      field('기기 이름', devName), field('케이스 이름 추가', profNew), field('브라켓 번호 앞부분', prefixEl),
+      h('details', { class: 'more-inline' }, h('summary', null, '휴대폰 놓는 방향 (회사 표준)'),
+        h('p', { class: 'hint' }, '새 브라켓부터 적용됩니다.'),
+        h('div', { class: 'flabel' }, '② 수직판에 붙이는 변'), h('div', { class: 'segbar wrap' }, alignBtns),
+        h('div', { class: 'flabel' }, '외판에 닿는 변 (루트)'), h('div', { class: 'segbar wrap' }, edgeBtns), stdPrev, stdText),
+      h('details', { class: 'more-inline' }, h('summary', null, '측정 조건'), h('div', { class: 'grid2f' }, numEls.filter((_, i) => !BASIC.includes(nums[i][0])))),
+      h('details', { class: 'more-inline' }, h('summary', null, '번호 형식 (정규식)'), field('호선', rxEls[0]), field('블록', rxEls[1]), field('PIECE', rxEls[2])),
+      h('details', { class: 'more-inline' }, h('summary', null, '서버 (동기화)'),
+        field('서버 주소', url), field('토큰', token),
+        h('p', { class: 'muted' }, `대기 ${pend}건 · 마지막 ${s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleString() : '없음'}`), syncBtn),
+      saveBtn(),
+      h('details', { class: 'more-inline' }, h('summary', null, '내보내기 범위·형식'),
+        h('div', { class: 'grid2f' }, scopeHull, scopeBlock, field('시작일', from), field('종료일', to)),
+        h('label', { class: 'check' }, photoBox, h('span', null, '엑셀에 사진 넣기')),
+        h('div', { class: 'opt-cols' }, optBoxes),
+        h('div', { class: 'row gap' }, h('button', { class: 'btn', onclick: () => exp('csv') }, 'CSV'), h('button', { class: 'btn', onclick: expRaw }, '원본 로그 CSV'))),
+      h('div', { class: 'row gap' }, h('a', { class: 'btn', href: '#/diag' }, '진단'),
+        h('button', { class: 'btn danger', onclick: async () => {
+          const v = await ask('모든 데이터 삭제', '이 휴대폰의 모든 기록과 설정을 지웁니다. 먼저 백업하세요.', [{ label: '삭제', value: 'y', kind: 'danger' }, { label: '취소', value: '' }]);
+          if (v !== 'y') return;
+          await clearAll();
+          location.reload();
+        } }, '모든 데이터 삭제'))));
 }
 
 // ───────────── 진단 ─────────────

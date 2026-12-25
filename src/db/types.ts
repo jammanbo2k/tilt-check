@@ -158,6 +158,7 @@ export interface Settings {
   osModel: HeadingModel; // 운영체제 합성 자세의 불확실성 모델 (§26)
   osStatus: GyroStatus; // 보정 때 180° 돌림으로 확인 (운영체제 자세)
   osCheckDeg?: number;
+  refDouble: boolean; // 가파른 블록의 기준은 두 번 놓아 확인 (v1.12, §27)
   implausibleDeg: number; // 이보다 크면 브라켓이 아니라 측정을 의심 (§26)
   headingModel: HeadingModel; // 자이로 방위 불확실성 모델 (§16)
   autoPocket: boolean; // 기준 측정 직후·대상 합격 3초 뒤 자동 주머니 모드 (§17, §18)
@@ -185,12 +186,12 @@ export const DEFAULT_SETTINGS: Settings = {
   autoCapture: true,
   stabilityTimeoutS: 30,
   refValidityMin: 60,
-  calValidityHours: 8,
+  calValidityHours: 168, // v1.12: 8시간 → 7일 (케이스를 바꾸거나 떨어뜨리면 다시)
   driftThrDeg: 1, // v1.11: 0.05° → 1° (휴대폰을 다시 놓는 차이만으로 늘 넘던 기준)
   multiPointCount: 1,
   multiPointSpreadDeg: 0.1,
   calResidualThrDeg: 0.05,
-  backupRemindDays: 7,
+  backupRemindDays: 1, // v1.12: 하루 한 번
   hullRegex: '',
   blockRegex: '',
   pieceRegex: '',
@@ -211,6 +212,7 @@ export const DEFAULT_SETTINGS: Settings = {
   osModel: { ...DEFAULT_OS_MODEL },
   osStatus: 'UNCHECKED',
   implausibleDeg: 10,
+  refDouble: true,
   headingModel: { ...DEFAULT_HEADING_MODEL },
   autoPocket: true,
   gyroUnitScale: Math.PI / 180,
@@ -241,6 +243,7 @@ export const QUALITY_FLAG_LABEL: Record<string, string> = {
   HEADING_MISMATCH: '휴대폰 위치 확인 필요',
   GYRO_UNCHECKED: '자이로 미확인',
   RECHECK: '재확인 필요 (급경사 계산 보완)',
+  REF_SINGLE: '기준 한 번만 놓음',
   RETRY_PASS: '짧은 간격 재측정으로 합격',
   HEADING_DIFF: '방향 두 값이 다름',
 };

@@ -325,7 +325,7 @@ function arrowSvg(x1: number, y1: number, x2: number, y2: number): string {
 const esc = (s: string) => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 // ───────────── 뷰어 컴포넌트 ─────────────
-export function guideViewer(p: GuideParams, opts: { initialStage?: Stage } = {}): { el: HTMLElement; destroy: () => void } {
+export function guideViewer(p: GuideParams, opts: { initialStage?: Stage; single?: boolean } = {}): { el: HTMLElement; destroy: () => void } {
   const k = exaggeration(p);
   const hasHinge = Math.abs(p.cRootDeg) >= 0.01, hasTwist = Math.abs(p.cTwistDeg) >= 0.01;
   let stage: Stage = opts.initialStage ?? (hasHinge ? 'HINGE' : hasTwist ? 'TWIST' : 'ALL');
@@ -334,7 +334,7 @@ export function guideViewer(p: GuideParams, opts: { initialStage?: Stage } = {})
   let cam = defaultCamera(p);
   const canvas = h('canvas', { class: 'g3d' }) as HTMLCanvasElement;
   const fb = h('div', { class: 'fb2d-wrap' });
-  const badge = h('div', { class: 'exag' }, `각도 ×${k} 과장 표시`);
+  const badge = h('div', { class: 'exag' }, k > 1 ? `실제보다 ${k}배 크게 그림` : '');
   const stageBtns: Record<Stage, HTMLButtonElement> = {} as any;
   const mkStage = (s: Stage, label: string, enabled: boolean) => {
     const b = h('button', { class: 'seg', disabled: !enabled, onclick: () => { stage = s; t0 = performance.now(); sync(); } }, label) as HTMLButtonElement;
@@ -347,16 +347,14 @@ export function guideViewer(p: GuideParams, opts: { initialStage?: Stage } = {})
   const legend = h('div', { class: 'legend' },
     h('span', { class: 'lg plate' }, '현재→이동'), h('span', { class: 'lg ghost' }, '목표(평행)'), h('span', { class: 'lg orig' }, '현재 위치'), h('span', { class: 'lg arrow' }, '움직일 방향'));
   const wrap = h('div', { class: 'guide-viewer' },
-    h('div', { class: 'segbar' }, mkStage('HINGE', `1 ${p.terms?.hingeShort ?? '기울이기'}`, hasHinge), mkStage('TWIST', `${hasHinge ? 2 : 1} ${p.terms?.twistShort ?? '루트 끝'}`, hasTwist), mkStage('ALL', '전체', true)),
+    h('div', { class: 'segbar', style: hasHinge && hasTwist && !opts.single ? {} : { display: 'none' } }, mkStage('HINGE', `1 ${p.terms?.hingeShort ?? '기울이기'}`, hasHinge), mkStage('TWIST', `${hasHinge ? 2 : 1} ${p.terms?.twistShort ?? '루트 끝'}`, hasTwist), mkStage('ALL', '전체', true)),
     h('div', { class: 'stage-wrap' }, canvas, fb, badge),
-    legend,
-    h('div', { class: 'row gap' }, playBtn, resetBtn, modeBtn),
-    h('p', { class: 'hint' }, '화면 위쪽 = 실제 위쪽(중력 반대). 측정면 앞(휴대폰 화면 쪽)에서 본 시점이며, 각도는 과장 표시입니다. 드래그로 돌려 볼 수 있습니다.'));
+    h('details', { class: 'more-inline' }, h('summary', null, '그림 설정'), legend, h('div', { class: 'row gap' }, playBtn, resetBtn, modeBtn)));
 
   function sync() {
     for (const s of Object.keys(stageBtns) as Stage[]) stageBtns[s].classList.toggle('on', s === stage);
     canvas.style.display = mode === '3d' ? 'block' : 'none';
-    badge.style.display = mode === '3d' ? '' : 'none';
+    badge.style.display = mode === '3d' && k > 1 ? '' : 'none';
     fb.style.display = mode === '2d' ? 'block' : 'none';
     playBtn.style.display = mode === '3d' ? '' : 'none';
     resetBtn.style.display = mode === '3d' ? '' : 'none';

@@ -59,18 +59,20 @@ export function towerPlacement(align: AlignCode, edge: RootEdge, L = 400, H = 40
 export const MEMBER_NAME: Record<TowerPlacement['member'], string> = { WEB: '② 수직판', BRACKET: '③ 브라켓' };
 
 /** 배치 안내 문구 (제목, 본문 앞·뒤 — 가운데에 빨간 밀착 변 이름이 들어감) */
-export function placementText(pl: TowerPlacement, labels?: { labelPlus: string; labelMinus: string }): { title: string; before: string; after: string; short: string } {
+export function placementText(pl: TowerPlacement, labels?: { labelPlus: string; labelMinus: string }): { title: string; before: string; after: string; short: string; join: string; headTxt: string } {
   const where = pl.quadrant === 'OUTER' ? '바깥쪽 칸' : '외판 쪽 칸';
   const headTxt = pl.head === 'SHELL' ? '외판 쪽' : pl.head === 'OUT' ? '바깥쪽' : `${pl.head === 'PLUS' ? labels?.labelPlus ?? '+r' : labels?.labelMinus ?? '−r'} 끝 쪽`;
   if (pl.member === 'WEB')
     return {
-      title: `① 수평판의 ${where}에 올려놓으세요`,
+      title: `① 수평판의 ${where}에 놓으세요`,
+      join: '을 ② 수직판에 붙이세요.', headTxt,
       before: `③ 브라켓보다 바깥쪽, ② 수직판 바로 옆에 놓고 `,
       after: `을 ② 수직판에 붙이세요. 휴대폰 머리는 ${headTxt}을 향합니다. 놓은 뒤 「측정」을 누르고 손을 떼세요.`,
       short: `${where} · ② 수직판에 밀착 · 머리는 ${headTxt}`,
     };
   return {
-    title: `① 수평판의 ${where}에 올려놓으세요`,
+    title: `① 수평판의 ${where}에 놓으세요`,
+    join: '을 ③ 브라켓에 붙이세요.', headTxt,
     before: pl.quadrant === 'OUTER' ? '외판 반대쪽 칸, ② 수직판 옆에 놓고 ' : '외판과 ③ 브라켓 사이 칸, ② 수직판 옆에 놓고 ',
     after: `을 ③ 브라켓에 붙이세요. 휴대폰 머리는 ${headTxt}을 향합니다. 놓은 뒤 「측정」을 누르고 손을 떼세요.`,
     short: `${where} · ③ 브라켓에 밀착 · 머리는 ${headTxt}`,

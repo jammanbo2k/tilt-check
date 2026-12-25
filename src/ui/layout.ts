@@ -30,7 +30,7 @@ export function screen(title: string, back: string | null, ...children: any[]): 
 export type Tab = 'home' | 'target' | 'records' | 'settings';
 const TABS: [Tab, string, string, string][] = [
   ['home', '#/', '홈', ICON.home],
-  ['target', '#/target', '대상 측정', ICON.measure],
+  ['target', '#/target', '측정', ICON.measure],
   ['records', '#/records', '기록', ICON.records],
   ['settings', '#/settings', '설정', ICON.settings],
 ];

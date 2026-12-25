@@ -60,6 +60,9 @@ export async function getSettings(): Promise<Settings> {
   settingsCache.osModel = { ...DEFAULT_SETTINGS.osModel, ...(settingsCache.osModel ?? {}) };
   if (row && (row.value.settingsVersion ?? 1) < 8) {
     if (settingsCache.driftThrDeg === 0.05) settingsCache.driftThrDeg = 1;
+    // v1.12: 예전 기본값 그대로인 휴대폰만 (보정 7일, 백업 하루 한 번)
+    if (settingsCache.calValidityHours === 8) settingsCache.calValidityHours = 168;
+    if (settingsCache.backupRemindDays === 7) settingsCache.backupRemindDays = 1;
     settingsCache.settingsVersion = 8;
     await put('kv', { key: 'settings', value: { ...settingsCache } });
   }

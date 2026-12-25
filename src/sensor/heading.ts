@@ -161,6 +161,19 @@ export function plateSnap(s: HeadingSnap, uRaw: V3, M: M3): HeadingSnap {
   return out;
 }
 
+export interface Placement { u: V3; snap?: HeadingSnap }
+/**
+ * 같은 면에 두 번 놓은 측정을 합침 (§27). 휴대폰을 조금 돌려 놓아도 되도록 면 법선끼리 비교·평균한다.
+ * diffDeg = 두 면 법선의 차이. 결과는 두 번째 자세에서 본 '평균 면'에 놓인 가상의 휴대폰 값.
+ */
+export function mergePlacements(a: Placement, b: Placement, hd: HeadingDelta): Placement & { diffDeg: number } {
+  const tilt = (u: V3) => angleBetweenDeg(u, Z);
+  if (!hd.known || !b.snap) return { ...b, diffDeg: Math.abs(tilt(a.u) - tilt(b.u)) };
+  const N = refNormalInTarget(a.u, b.u, hd.dPsiDeg);
+  const S = rotFromTo(Z, normalize(add(N, Z)));
+  return { u: normalize(matVec(transpose(S), b.u)), snap: plateSnap(b.snap, b.u, S), diffDeg: angleBetweenDeg(N, Z) };
+}
+
 /** 방위 불확실성 δψ와 기준면 기울기 α가 만드는 판정 오차 한계 [deg] */
 export function headingErrorBoundDeg(alphaRefDeg: number, uncDeg: number): number {
   return alignSensitivityDeg(alphaRefDeg, Math.min(180, uncDeg));

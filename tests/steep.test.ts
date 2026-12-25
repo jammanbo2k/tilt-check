@@ -195,3 +195,31 @@ test('보정된 앱 적분과 새 운영체제 자세가 같은 값이면 추가
   app.settings = { ...DEFAULT_SETTINGS }; // 둘 다 미확인
   assert.equal(sourceVerified(d(b(40, { yawDeg: 40.4 }))), false);
 });
+
+test('기준 두 번 놓기: 휴대폰을 조금 돌려 놓아도 면끼리 비교하고, 평균 면을 기준으로 씀 (§27)', async () => {
+  const { mergePlacements } = await import('../src/sensor/heading');
+  const Rtrue = rotMat([1, 0, 0], 65 * DEG);
+  // 같은 면에 ±0.6° 어긋나게, 방향은 0°와 12°로 놓음
+  const place = (d: number, phi: number, yaw: number) => matMul(matMul(Rtrue, rotMat([Math.cos(phi), Math.sin(phi), 0], d * DEG)), rotMat(Z, yaw * DEG));
+  const snapOf = (R: M3): HeadingSnap => ({ chain: 'c', yawDeg: headingOf(R, up(R)), turnDeg: 0, accDeg: 0, gyro: 'OK', t: 0 });
+  for (const phi of [0, 0.8, 2, 4]) {
+    const A = place(0.6, phi, 0), B = place(-0.6, phi, 12);
+    const a = { u: up(A), snap: snapOf(A) }, b = { u: up(B), snap: snapOf(B) };
+    const m = mergePlacements(a, b, headingDelta(a.snap, b.snap, DEFAULT_HEADING_MODEL));
+    assert.ok(Math.abs(m.diffDeg - 1.2) < 1e-6, `${m.diffDeg}`);
+    // 합친 기준 ↔ 참 면에 놓인 대상: 0°에 가까워야 함
+    const T = matMul(Rtrue, rotMat(Z, 77 * DEG));
+    const n = refNormalInTarget(m.u, up(T), wrap180(headingOf(T, up(T)) - m.snap!.yawDeg));
+    assert.ok(angleBetweenDeg(n, Z) < 1e-3, `φ ${phi}: ${angleBetweenDeg(n, Z)}`);
+  }
+  // 방향을 모르면 기울기 크기만 비교하고 두 번째 값을 씀
+  const m = mergePlacements({ u: up(place(0, 0, 0)) }, { u: up(place(2, 0, 0)) }, { known: false, dPsiDeg: 0, uncDeg: 180 });
+  assert.ok(Math.abs(m.diffDeg - 2) < 1e-6);
+});
+
+test('화면 숫자: 허용치 바로 위를 3.0°로 보여 합격처럼 보이지 않게 두 자리로', async () => {
+  const { simpleTheta } = await import('../src/ui/verdict');
+  assert.equal(simpleTheta({ thetaDeg: 3.02, pass: false, tolAngleDeg: 3 } as any), '3.02°');
+  assert.equal(simpleTheta({ thetaDeg: 1.42, pass: true, tolAngleDeg: 3 } as any), '1.4°');
+  assert.equal(simpleTheta({ thetaDeg: 6.01, pass: false, tolAngleDeg: 3 } as any), '6.0°');
+});

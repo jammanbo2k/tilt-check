@@ -468,6 +468,9 @@ export async function importLogFile(file: Blob, name: string, std: Parameters<ty
   return rep;
 }
 
+/** 백업 파일 이름 (휴대폰 현지 날짜) */
+export const backupName = (d = new Date()) => `tilt-check_backup_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json`;
+
 export function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

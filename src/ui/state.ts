@@ -41,8 +41,7 @@ export const headingVerified = () => app.settings.osStatus === 'OK' || app.setti
 export function calStatus(): { state: 'ok' | 'expired' | 'missing'; ageH: number } {
   if (!app.cal) return { state: 'missing', ageH: Infinity };
   const ageH = (Date.now() - app.cal.createdAt) / 3.6e6;
-  const sameDay = new Date(app.cal.createdAt).toDateString() === new Date().toDateString();
-  if (ageH > app.settings.calValidityHours || !sameDay) return { state: 'expired', ageH };
+  if (ageH > app.settings.calValidityHours) return { state: 'expired', ageH };
   return { state: 'ok', ageH };
 }
 

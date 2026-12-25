@@ -1,19 +1,19 @@
 // 측정 (체크리스트 없음, 측정 즉시 자동 저장), 실시간 맞춤
-import { h, toast, fmt, svg, html, keepAwake, beep, vibrate } from '../dom';
+import { h, toast, fmt, svg, html, keepAwake, beep, vibrate, verdictTone } from '../dom';
 import { screen, sensorGate, statusChips, badge } from '../layout';
 import { app, calStatus, ageText, headingVerified } from '../state';
 import { captureWidget, platedSnapshot } from '../capture';
-import { getPiece, piecePath, pathLabel, latestRef, measurementsOf, addMeasurement, getCalibration } from '../../db/repo';
+import { getPiece, piecePath, latestRef, measurementsOf, addMeasurement, getCalibration } from '../../db/repo';
 import { MeasPoint, MeasurementKind, KIND_LABEL, StoredResult, Piece, Measurement, CODE_LABEL, BRACKET_DIMS, type BracketType } from '../../db/types';
 import { deviceToPiece, pieceToDevice } from '../../math/frames';
-import { HeadingSnap, headingDelta, yawAlignedRef, refNormalInTarget, headingErrorBoundDeg, HeadingDelta } from '../../sensor/heading';
+import { HeadingSnap, Placement, mergePlacements, headingDelta, yawAlignedRef, refNormalInTarget, headingErrorBoundDeg, HeadingDelta } from '../../sensor/heading';
 import { averagePoints, evaluate, pieceAngles, GuideTerms, mmText } from '../../math/compare';
 import { referenceGuideSVG, targetGuideSVG } from '../../viz/guides';
 import { ALIGN_LABEL } from '../../math/frames';
 import { angleBetweenDeg, V3 } from '../../math/vec';
 import { applyCalibration } from '../../math/calibration';
 import { go, onLeave } from '../router';
-import { thetaText } from '../verdict';
+import { thetaText, simpleTheta, verdictOf } from '../verdict';
 import { towerPlacement, placementText } from '../../viz/tower';
 import { autoRootLabels, type RootEdge } from '../../math/compare';
 import { linkLine } from '../headingStatus';
@@ -35,12 +35,12 @@ export const TOWER_TERMS: GuideTerms = {
 /** 부재 배치 안내 그림 + 문구. 대상(브라켓)은 정렬 변·루트변으로 휴대폰 위치를 계산 (§17) */
 export function memberGuide(role: 'REFERENCE' | 'TARGET', align: Piece['alignCode'], compact = false, rootEdge: RootEdge = app.settings.standardRootEdge): HTMLElement {
   const edge = ALIGN_LABEL[align].replace('휴대폰 ', '');
-  const touch = h('span', { class: 'touch' }, `${edge}(빨간 변)`);
+  const touch = h('span', { class: 'touch' }, compact ? '빨간 변' : `빨간 변(${edge})`);
   let cap: (HTMLElement | string)[];
-  if (role === 'REFERENCE') cap = [h('b', null, 'STIFFENER 윗면에 올려놓으세요'), h('span', null, 'FRAME에 붙은 STIFFENER 중 DECK 주판과 평행한 면입니다. ', touch, '을 FRAME에 붙이세요. 면이 세워져 있으면 미끄러지지 않게 눌러 고정하세요.')];
+  if (role === 'REFERENCE') cap = [h('b', null, 'STIFFENER 윗면에 놓으세요'), h('span', null, touch, '을 FRAME에 붙이세요.')];
   else {
     const t = placementText(towerPlacement(align, rootEdge), autoRootLabels(align, rootEdge));
-    cap = [h('b', null, t.title), h('span', null, t.before, touch, t.after)];
+    cap = [h('b', null, t.title), h('span', null, touch, compact ? t.join : t.join + ` 휴대폰 머리는 ${t.headTxt}입니다.`)];
   }
   return h('div', { class: `guide-card${compact ? ' compact' : ''}` },
     h('div', { class: 'guide-art' }, html(role === 'REFERENCE' ? referenceGuideSVG(align) : targetGuideSVG(align, rootEdge))),
@@ -104,10 +104,10 @@ export function refDrift(prev: Measurement, uPiece: V3, align: Piece['alignCode'
 }
 
 export const HEADING_REASON: Record<string, string> = {
-  NO_SNAP: '이전 버전으로 잰 기준이라 방향 기록이 없습니다',
-  NO_GYRO: '이 휴대폰(브라우저)에서 자이로 값을 받을 수 없습니다',
-  GYRO_BAD: '자이로 확인에 실패했습니다 (진단 참고)',
-  LOST: '기준을 잰 뒤 화면이 꺼졌거나 앱이 닫혀 방향 추적이 끊겼습니다',
+  NO_SNAP: '예전 버전으로 잰 기준입니다',
+  NO_GYRO: '이 휴대폰은 방향 센서가 없습니다',
+  GYRO_BAD: '방향 확인이 필요합니다',
+  LOST: '화면이 꺼졌거나 앱이 닫혔습니다',
 };
 
 export async function measureScreen(params: Record<string, string>, q: URLSearchParams): Promise<HTMLElement> {
@@ -122,7 +122,7 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
     ? (ms.length ? 'REF_RECHECK' : 'REF')
     : (ms.some((m) => m.kind.startsWith('TGT')) ? 'TGT_RECHECK' : 'TGT_INITIAL');
   const back = isRef ? '#/' : '#/target';
-  const title = isRef ? `기준 측정 ${pp.block.blockNo}` : `${p.pieceNo}  ${pp.block.blockNo}`;
+  const title = isRef ? `기준 ${pp.block.blockNo}` : `${p.pieceNo}  ${pp.block.blockNo}`;
   const flags: string[] = [];
   if (sensors.isSim) flags.push('SIM');
   const cs = calStatus();
@@ -140,16 +140,15 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
     const reRef = `#/measure/${refPiece.id}?return=${p.id}`;
     if (!ref) {
       return screen(title, back, h('div', { class: 'warnbox' },
-        h('b', null, '이 블록의 기준 측정이 없습니다.'), h('a', { class: 'btn primary big', href: reRef }, '기준 측정')));
+        h('b', null, '기준을 먼저 측정하세요'), h('a', { class: 'btn primary big', href: reRef }, '기준 측정')));
     }
     const ageMin = (Date.now() - ref.createdAt) / 60000;
     if (ageMin > s.refValidityMin) {
       if (q.get('allowExpired') !== '1') {
         return screen(title, back, h('div', { class: 'warnbox' },
-          h('b', null, `기준 측정 유효시간(${s.refValidityMin}분)이 지났습니다 — ${ageText(Date.now() - ref.createdAt)} 측정.`),
-          h('p', null, '블록 자세가 바뀌었을 수 있으니 기준을 다시 재세요. 기준을 재면 이 PIECE 측정으로 바로 돌아옵니다.'),
-          h('a', { class: 'btn primary big', href: reRef }, '기준 재측정'),
-          h('a', { class: 'btn big', href: `#/measure/${p.id}?allowExpired=1` }, '그대로 진행 (기록에 표시)')));
+          h('b', null, `기준을 잰 지 ${s.refValidityMin}분이 지났습니다`),
+          h('a', { class: 'btn primary big', href: reRef }, '기준 다시 측정'),
+          h('a', { class: 'btn big', href: `#/measure/${p.id}?allowExpired=1` }, '그대로 측정')));
       }
       flags.push('REF_EXPIRED');
     }
@@ -157,15 +156,13 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
       const refCal = ref.calibrationId ? await getCalibration(ref.calibrationId) : undefined;
       if (!refCal || !app.cal) {
         return screen(title, back, h('div', { class: 'warnbox' },
-          h('b', null, '다른 휴대폰으로 잰 기준입니다.'),
-          h('p', null, '두 휴대폰 모두 보정이 있어야 비교할 수 있습니다. 이 휴대폰으로 기준을 다시 재는 것이 가장 간단합니다.'),
-          h('a', { class: 'btn primary big', href: reRef }, '이 휴대폰으로 기준 재측정'),
-          h('a', { class: 'btn big', href: '#/calibrate' }, '이 휴대폰 보정하기')));
+          h('b', null, '다른 휴대폰으로 잰 기준입니다'),
+          h('a', { class: 'btn primary big', href: reRef }, '이 휴대폰으로 기준 측정')));
       }
       flags.push('DEVICE_MISMATCH');
     }
     // 기준 이후 방향 연결 상태 (끊겼으면 재기 전에 알림)
-    notes.push(linkLine(ref));
+    notes.push(linkLine(ref, undefined, true));
     if (ref.alphaDeg > s.alphaWarnDeg) {
       flags.push('ALPHA_WARN');
     }
@@ -178,6 +175,19 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
   let saving = false;
   onLeave(() => { cw?.destroy(); keepAwake(false); });
   const wrap = h('div');
+  // 가파른 블록의 기준: 두 번 놓아 확인하고 평균을 쓴다. 서로 1.5° 넘게 다르면 한 번 더 (§27)
+  let merged: (Placement & { diffDeg: number }) | null = null;
+  const REF_AGREE_DEG = 1.5;
+  const needSecond = () => isRef && s.refDouble && total === 1 && points.length > 0 && pieceAngles(deviceToPiece(points[0].uCorr, p.alignCode)).alpha > s.alphaWarnDeg;
+  const tryMerge = () => {
+    let best: (Placement & { diffDeg: number }) | null = null;
+    for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) {
+      const a = { u: points[i].uCorr, snap: points[i].heading }, b = { u: points[j].uCorr, snap: points[j].heading };
+      const m = mergePlacements(a, b, headingDelta(a.snap, b.snap, s.headingModel, s.osModel));
+      if (!best || m.diffDeg < best.diffDeg) best = m;
+    }
+    return best && best.diffDeg <= REF_AGREE_DEG ? best : null;
+  };
 
   const save = async () => {
     if (saving) return;
@@ -185,16 +195,18 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
     cw?.destroy();
     wrap.replaceChildren(h('div', { class: 'center' }, h('p', null, '저장하는 중')));
     try {
-      const { mean, spreadDeg } = averagePoints(points.map((x) => x.uCorr));
-      const uPiece = deviceToPiece(mean, p.alignCode);
+      const { mean, spreadDeg: spread0 } = averagePoints(points.map((x) => x.uCorr));
+      const spreadDeg = merged ? merged.diffDeg : spread0;
+      const uPiece = deviceToPiece(merged ? merged.u : mean, p.alignCode);
       const pa = pieceAngles(uPiece);
       const f = [...flags];
       if (relaxedAny) f.push('RELAXED_STABILITY');
-      if (points.length > 1 && spreadDeg > s.multiPointSpreadDeg) f.push('FACE_DISTORTION');
+      if (!merged && points.length > 1 && spreadDeg > s.multiPointSpreadDeg) f.push('FACE_DISTORTION');
+      if (!merged && needSecond()) f.push('REF_SINGLE');
       let result: StoredResult | undefined;
       let driftDeg: number | undefined;
       let drifted = false;
-      const snap = points[0].heading;
+      const snap = merged?.snap ?? points[0].heading;
       if (snap && snap.gyro === 'UNCHECKED' && !headingVerified()) f.push('GYRO_UNCHECKED');
       if (ref) {
         result = evaluateFor(p, ref, uPiece, snap);
@@ -224,19 +236,19 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
         const ret = q.get('return');
         // 가파른 블록인데 방향 확인이 안 된 휴대폰: 브라켓까지 가기 전에 여기서 해결한다 (§26)
         if (m.alphaDeg > s.alphaWarnDeg && !headingVerified()) { go(`#/result/${m.id}`); return; }
-        if (drifted) toast(`앞 기준과 ${fmt(driftDeg!, 1)}° 다릅니다. 이후 판정은 새 기준으로 합니다.`, 'warn', 6000);
-        else toast('기준을 저장했습니다.', 'ok');
+        if (drifted) toast('앞 기준과 다릅니다. 새 기준으로 판정합니다.', 'warn', 4000);
         if (s.autoPocket) markPocketSoon();
         go(ret ? (ret.startsWith('live:') ? `#/live/${ret.slice(5)}` : `#/measure/${ret}`) : '#/target');
         // 기준을 잰 뒤에는 바로 주머니 모드 (대상까지 들고 이동, §17)
         if (s.autoPocket) setTimeout(() => void enterPocketMode('ref'), 250);
       } else {
         const hash = `#/result/${m.id}`;
+        verdictTone(result?.pass ? 'pass' : result && verdictOf(result) === 'FAIL' ? 'fail' : 'again', s.sound);
         go(hash);
         // 합격일 때만 3초 보여 준 뒤 주머니 모드 (다음 PIECE로 이동). 수정 필요·판정 불가면
         // 휴대폰이 아직 브라켓 위에 있을 때 수정 가이드를 바로 보고 맞춰야 하므로 화면을 그대로 둔다 (§18)
-        // 타입을 아직 안 골랐으면 결과 화면에서 고른 뒤에 넘어간다 (§20)
-        if (s.autoPocket && result?.pass && p.bracketType) setTimeout(() => { toast('합격 · 3초 뒤 주머니 모드 (화면을 누르면 그대로)', 'info', 2800); schedulePocket(3000, hash); }, 150);
+        // 합격이면 타입을 묻지 않고 넘어간다 (타입은 수정량 mm에만 쓰임, §27)
+        if (s.autoPocket && result?.pass) setTimeout(() => schedulePocket(4000, hash), 150);
       }
     } catch (e: any) {
       toast(String(e?.message ?? e), 'err');
@@ -251,20 +263,30 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
       align: p.alignCode,
       // 대상은 브라켓에 놓고 「측정」을 눌러야 잰다 (손에 든 채 잡히지 않게). 실시간 맞춤에서 「가용접 후 다시 측정」은 바로
       manualStart: !isRef && q.get('auto') !== '1',
+      needLift: isRef && points.length > 0 && total === 1,
+      onSkip: () => { cw?.destroy(); setTimeout(save, 100); },
       onCapture: (pt, relaxed) => {
         points.push(pt);
         relaxedAny ||= relaxed;
+        if (needSecond()) {
+          merged = tryMerge();
+          if (merged) { setTimeout(save, 300); return; }
+          if (points.length >= 3) { points.length = 0; toast('놓을 때마다 값이 다릅니다. 흔들리지 않는 자리에 놓으세요.', 'warn', 6000); }
+          setTimeout(next, 700);
+          return;
+        }
         if (points.length < total) setTimeout(next, 900);
         else setTimeout(save, 300);
       },
     });
     wrap.replaceChildren(h('div', null,
       total > 1 ? h('h3', null, `측정점 ${i + 1} / ${total}`) : null,
-      i > 0 ? h('p', { class: 'warn-text' }, '같은 방법으로 normal 부재를 따라 다른 위치에 놓으세요.') : null,
+      total > 1 && i > 0 ? h('p', { class: 'warn-text' }, '같은 방법으로 다른 위치에 놓으세요.') : null,
+      total === 1 && isRef && i > 0 ? h('div', { class: 'again-head' }, h('span', { 'aria-hidden': 'true' }, '↻'), h('b', null, i === 1 ? '한 번 더' : '마지막 한 번 더')) : null,
       cw.el));
   };
   const start = () => {
-    keepAwake(true).then((ok) => { if (!ok) toast('측정 중 화면이 꺼지지 않게 가끔 터치하세요.', 'warn', 3500); });
+    keepAwake(true).then((ok) => { if (!ok) toast('화면이 꺼지지 않게 가끔 누르세요.', 'warn', 3500); });
     next();
     return wrap;
   };
@@ -280,7 +302,6 @@ export async function measureScreen(params: Record<string, string>, q: URLSearch
 export async function liveScreen(params: Record<string, string>): Promise<HTMLElement> {
   const p = await getPiece(params.id);
   if (!p || p.role !== 'TARGET' || !p.refPieceId || !p.root) throw new Error('대상 PIECE만 실시간 맞춤을 할 수 있습니다.');
-  const pp = await piecePath(p);
   const ref = await latestRef(p.refPieceId);
   if (!ref) throw new Error('기준 측정이 없습니다.');
   const s = app.settings;
@@ -309,36 +330,36 @@ export async function liveScreen(params: Record<string, string>): Promise<HTMLEl
       const u = deviceToPiece(applyCalibration(st.mean, app.cal), p.alignCode);
       const r = evaluateFor(p, ref, u, platedSnapshot(st.mean));
       const moving = st.stdDeg > s.motionThrDeg;
-      sub.textContent = `θ ${thetaText(r)} (허용 ${r.tolAngleDeg}°)${moving ? ' · 움직이는 중' : ''}`;
+      sub.textContent = moving ? '움직이는 중' : `지금 ${simpleTheta(r)} · 허용 ${r.tolAngleDeg}°`;
       if (r.heading && !r.heading.known) {
         panel.className = 'live-panel undet';
         inSince = null;
         announced = false;
-        big.textContent = '판정 불가';
-        dir.textContent = '방향 추적이 끊겼습니다';
+        big.textContent = '↻';
+        dir.textContent = '기준을 다시 측정하세요';
         stepsEl.replaceChildren(h('div', { class: 'live-step' }, HEADING_REASON[r.heading.reason ?? 'LOST'] ?? ''));
-        codes.replaceChildren(h('a', { class: 'btn small', href: `#/measure/${p.refPieceId}?return=live:${p.id}` }, '기준 다시 재기'));
+        codes.replaceChildren(h('a', { class: 'btn small', href: `#/measure/${p.refPieceId}?return=live:${p.id}` }, '기준 측정'));
         return;
       }
       if (r.pass) {
         panel.className = 'live-panel ok';
         inSince ??= t;
         const held = t - inSince;
-        big.textContent = '허용 범위 안';
+        big.textContent = '✔';
         stepsEl.replaceChildren();
         codes.replaceChildren();
         if (held >= s.holdMs) {
           dir.textContent = '✔ 이 상태로 가용접하세요';
           if (!announced) { announced = true; beep('ok', s.sound); vibrate([100, 60, 100, 60, 200]); }
-        } else dir.textContent = `유지하세요… ${Math.ceil((s.holdMs - held) / 100) / 10}초`;
+        } else dir.textContent = `그대로 유지… ${Math.ceil((s.holdMs - held) / 100) / 10}초`;
         return;
       }
       inSince = null;
       announced = false;
       if (r.implausible) {
         panel.className = 'live-panel undet';
-        big.textContent = '위치 확인';
-        dir.textContent = '휴대폰을 ① 수평판에 밀착하고 빨간 변을 맞추세요';
+        big.textContent = '↻';
+        dir.textContent = '휴대폰을 ① 수평판에 바르게 놓으세요';
         stepsEl.replaceChildren(); codes.replaceChildren();
         return;
       }
@@ -355,7 +376,7 @@ export async function liveScreen(params: Record<string, string>): Promise<HTMLEl
       const active = hinge && Math.abs(r.cRootDeg) > r.tolAngleDeg * 0.5 ? hinge : twist ?? hinge;
       panel.className = 'live-panel adj';
       if (active) { big.textContent = amount(active); dir.textContent = active.text; }
-      stepsEl.replaceChildren(...r.steps.map((x) => h('div', { class: `live-step ${x === active ? 'on' : ''}` }, h('b', null, x.short), ` ${amount(x)}`)));
+      stepsEl.replaceChildren(...(r.steps.length < 2 ? [] : r.steps).map((x) => h('div', { class: `live-step ${x === active ? 'on' : ''}` }, h('b', null, x.short), ` ${amount(x)}`)));
       codes.replaceChildren(...r.codes.filter((c) => c === 'UNOBS').map((c) => badge(CODE_LABEL[c], 'warn')));
     });
     return h('div', null, panel,
@@ -364,6 +385,6 @@ export async function liveScreen(params: Record<string, string>): Promise<HTMLEl
         h('a', { class: 'btn', href: '#/target' }, '닫기')));
   };
   return screen(`실시간 맞춤  ${p.pieceNo}`, `#/piece/${p.id}`,
-    h('p', { class: 'hint' }, `휴대폰을 수평판에 올려 둔 채로 맞추세요. 허용 범위에 들어오면 화면이 초록색으로 바뀝니다. (${pathLabel(pp)})`),
+    h('p', { class: 'live-tip' }, '휴대폰을 올려 둔 채 초록색이 될 때까지 맞추세요.'),
     sensorGate(start));
 }
