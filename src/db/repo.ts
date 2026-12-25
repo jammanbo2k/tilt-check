@@ -56,6 +56,13 @@ export async function getSettings(): Promise<Settings> {
     settingsCache.settingsVersion = 7;
     await put('kv', { key: 'settings', value: { ...settingsCache } });
   }
+  // v1.11: 드리프트 기준 1°, 운영체제 자세 모델
+  settingsCache.osModel = { ...DEFAULT_SETTINGS.osModel, ...(settingsCache.osModel ?? {}) };
+  if (row && (row.value.settingsVersion ?? 1) < 8) {
+    if (settingsCache.driftThrDeg === 0.05) settingsCache.driftThrDeg = 1;
+    settingsCache.settingsVersion = 8;
+    await put('kv', { key: 'settings', value: { ...settingsCache } });
+  }
   return settingsCache;
 }
 /** 백업 복원 후 캐시 무효화 */
@@ -192,6 +199,33 @@ export async function measurementsOf(pieceId: string): Promise<Measurement[]> {
   return all.sort((a, b) => a.createdAt - b.createdAt);
 }
 export const listAllMeasurements = () => getAll<Measurement>('measurements');
+
+/** 대상 PIECE와 그 측정을 다른 블록으로. 그 블록에 같은 PIECE가 있으면 측정만 합친다. 판정은 그대로 (§26) */
+export async function movePieceToBlock(p: Piece, blockId: string): Promise<string> {
+  const ref = (await listPieces(blockId)).find((x) => x.role === 'REFERENCE');
+  const same = await findPiece(blockId, p.pieceNo);
+  if (!same) {
+    const np = await savePiece({ ...p, blockId, refPieceId: ref?.id });
+    return np.id;
+  }
+  for (const m of await measurementsOf(p.id)) {
+    const nm: Measurement = { ...m, pieceId: same.id, syncState: 'PENDING' };
+    await put('measurements', nm);
+    await enqueue('measurement', nm.id, nm, Date.now());
+  }
+  return same.id;
+}
+
+/** 예전 계산의 합격을 다시 확인해야 한다는 표시 (결과는 바꾸지 않음, §26) */
+export async function markRecheck(id: string, recheck: NonNullable<Measurement['recheck']>): Promise<void> {
+  const m = await getMeasurement(id);
+  if (!m || m.recheck) return;
+  m.recheck = recheck;
+  if (!m.qualityFlags.includes('RECHECK')) m.qualityFlags = [...m.qualityFlags, 'RECHECK'];
+  m.syncState = 'PENDING';
+  await put('measurements', m);
+  await enqueue('measurement', m.id, m, Date.now());
+}
 
 /** 가장 최근의 기준 측정 (REF / REF_RECHECK) */
 export async function latestRef(refPieceId: string): Promise<Measurement | undefined> {

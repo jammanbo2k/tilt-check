@@ -50,7 +50,7 @@ export async function buildLog(scope: ExportScope = {}): Promise<LogRow[]> {
     const vals: (string | number | null)[] = [
       h.hullNo, b.blockNo, p.pieceNo, p.role === 'REFERENCE' ? '기준' : '대상', p.bracketType ? BRACKET_DIMS[p.bracketType].code : '', ref?.pieceNo ?? '',
       KIND_LABEL[m.kind], fmtDate(m.createdAt),
-      res ? (res.pass ? '합격' : res.undetermined ? '판정 불가' : '불합격') : '',
+      res ? (m.recheck ? '재확인 필요' : res.pass ? '합격' : res.implausible ? '측정 확인' : res.undetermined ? '판정 불가' : '불합격') : '',
       res ? res.codes.map((c) => CODE_LABEL[c] ?? c).join(', ') : '',
       r2(res?.thetaDeg), r2(res?.dXdeg), r2(res?.dYdeg), r2(res?.tipMm, 1),
       r2(res?.cRootDeg), r2(res?.cTwistDeg), r2(res?.plateTopMm, 1), r2(res?.twistShiftMm, 1),

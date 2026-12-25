@@ -14,6 +14,7 @@ import { sensors } from './sensor/hub';
 import { requestPersistence } from './db/repo';
 import { runSync, autoConfigSync } from './sync/sync';
 import { getSettings } from './db/repo';
+import { recheckOldResults } from './ui/recheck';
 
 route('/', homeScreen);
 route('/setup', setupScreen);
@@ -34,6 +35,7 @@ route('/guide', guideScreen);
 async function main() {
   await loadState();
   requestPersistence();
+  await recheckOldResults().catch((e) => console.warn('이전 합격 확인 실패', e));
   if (sensors.isSim) mountSimPanel();
   startRouter();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

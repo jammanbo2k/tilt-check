@@ -57,7 +57,7 @@ test('그림 문자열 생성 (밀착 변·머리 표시 포함)', () => {
 test('안정 유지 시간 기본값 700 ms (v1.6)', async () => {
   const { DEFAULT_SETTINGS } = await import('../src/db/types');
   assert.equal(DEFAULT_SETTINGS.holdMs, 700);
-  assert.equal(DEFAULT_SETTINGS.settingsVersion, 7);
+  assert.equal(DEFAULT_SETTINGS.settingsVersion, 8);
   // v1.10: 회사 표준(왼쪽 변 → normal 부재, 루트 오른쪽 변), PIECE 앞부분 'FR'
   assert.equal(DEFAULT_SETTINGS.standardAlign, 'LEFT');
   assert.equal(DEFAULT_SETTINGS.standardRootEdge, 'X+');

@@ -1,5 +1,7 @@
 // 최소 IndexedDB 래퍼 (Dexie 대체)
-const DB_NAME = 'tilt-check';
+/** 시험판(…/beta/)은 같은 주소의 정식판 기록을 건드리지 않게 저장 공간을 따로 쓴다 */
+export const IS_BETA = typeof location !== 'undefined' && /\/beta\//.test(location.pathname);
+const DB_NAME = IS_BETA ? 'tilt-check-beta' : 'tilt-check';
 const DB_VERSION = 1;
 
 export type StoreName =

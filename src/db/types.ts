@@ -2,7 +2,7 @@ import type { V3 } from '../math/vec';
 import type { AlignCode } from '../math/frames';
 import type { RootInfo, EvalResult, RootEdge } from '../math/compare';
 import type { HeadingSnap, HeadingModel, HeadingDelta, GyroStatus } from '../sensor/heading';
-import { DEFAULT_HEADING_MODEL } from '../sensor/heading';
+import { DEFAULT_HEADING_MODEL, DEFAULT_OS_MODEL } from '../sensor/heading';
 
 export interface Hull { id: string; hullNo: string; createdAt: number; updatedAt: number }
 export interface Block { id: string; hullId: string; blockNo: string; createdAt: number; updatedAt: number }
@@ -71,7 +71,7 @@ export interface MeasPoint {
 }
 
 /** 판정 결과 + 판정에 사용한 허용치 (사후 감사용) */
-export type StoredResult = EvalResult & { tolAngleDeg: number; tolTipMm?: number; heading?: HeadingDelta; guideText?: string /* 가져온 기록의 가이드 문구 */ };
+export type StoredResult = EvalResult & { tolAngleDeg: number; tolTipMm?: number; heading?: HeadingDelta; guideText?: string /* 가져온 기록의 가이드 문구 */; calc?: 2 /* 계산 방식 판 (2 = 두 면의 실제 각도, §26) */; needHeadingCheck?: boolean /* 방향 확인 전이라 합격 보류 (§26) */ };
 
 export interface Measurement {
   id: string;
@@ -96,6 +96,7 @@ export interface Measurement {
   supersedes?: string; // 정정 시 이전 측정 id (append-only)
   createdAt: number;
   syncState: 'PENDING' | 'SYNCED' | 'ERROR';
+  recheck?: { thetaDeg: number; thetaHiDeg?: number; reason: 'CALC' | 'GYRO'; at: number }; // 예전 계산의 합격을 새 계산이 확정하지 못함 (원래 결과는 그대로 둠, §26)
   imported?: 'file'; // 내보낸 엑셀·CSV에서 되살린 기록: 원자료 없음, 기준으로 안 씀, 재계산 안 함 (v1.10.2)
 }
 
@@ -154,6 +155,10 @@ export interface Settings {
   sound: boolean;
   standardAlign: AlignCode; // 회사 표준 정렬 (normal 부재에 밀착하는 휴대폰 변)
   standardRootEdge: RootEdge; // 회사 표준 루트변
+  osModel: HeadingModel; // 운영체제 합성 자세의 불확실성 모델 (§26)
+  osStatus: GyroStatus; // 보정 때 180° 돌림으로 확인 (운영체제 자세)
+  osCheckDeg?: number;
+  implausibleDeg: number; // 이보다 크면 브라켓이 아니라 측정을 의심 (§26)
   headingModel: HeadingModel; // 자이로 방위 불확실성 모델 (§16)
   autoPocket: boolean; // 기준 측정 직후·대상 합격 3초 뒤 자동 주머니 모드 (§17, §18)
   lastBracketType?: BracketType; // 직전에 고른 브라켓 타입 (선택 화면에 표시)
@@ -181,7 +186,7 @@ export const DEFAULT_SETTINGS: Settings = {
   stabilityTimeoutS: 30,
   refValidityMin: 60,
   calValidityHours: 8,
-  driftThrDeg: 0.05,
+  driftThrDeg: 1, // v1.11: 0.05° → 1° (휴대폰을 다시 놓는 차이만으로 늘 넘던 기준)
   multiPointCount: 1,
   multiPointSpreadDeg: 0.1,
   calResidualThrDeg: 0.05,
@@ -203,6 +208,9 @@ export const DEFAULT_SETTINGS: Settings = {
   sound: true,
   standardAlign: 'LEFT', // v1.10: 회사 표준 — 휴대폰 왼쪽 변을 ② 수직판(normal 부재)에 밀착
   standardRootEdge: 'X+', // 루트변 = 휴대폰 오른쪽 변
+  osModel: { ...DEFAULT_OS_MODEL },
+  osStatus: 'UNCHECKED',
+  implausibleDeg: 10,
   headingModel: { ...DEFAULT_HEADING_MODEL },
   autoPocket: true,
   gyroUnitScale: Math.PI / 180,
@@ -210,7 +218,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gyroUnitLocked: false,
   gyroStatus: 'UNCHECKED',
   gyroCheckedAt: 0,
-  settingsVersion: 7,
+  settingsVersion: 8,
 };
 
 export const QUALITY_FLAG_LABEL: Record<string, string> = {
@@ -232,6 +240,9 @@ export const QUALITY_FLAG_LABEL: Record<string, string> = {
   HEADING_PIECE: '방향: 이 PIECE 이전 측정 기준',
   HEADING_MISMATCH: '휴대폰 위치 확인 필요',
   GYRO_UNCHECKED: '자이로 미확인',
+  RECHECK: '재확인 필요 (급경사 계산 보완)',
+  RETRY_PASS: '짧은 간격 재측정으로 합격',
+  HEADING_DIFF: '방향 두 값이 다름',
 };
 
 export const CODE_LABEL: Record<string, string> = {
@@ -242,6 +253,7 @@ export const CODE_LABEL: Record<string, string> = {
   UNOBS: '판정 불가 성분',
   ADJUST: '수정 필요',
   UNDET: '판정 불가',
+  CHECK: '측정 확인 필요',
 };
 
 export const KIND_LABEL: Record<MeasurementKind, string> = {

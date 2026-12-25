@@ -82,6 +82,8 @@ export interface HeadingSnap {
   accDeg: number; // 구간 시작부터 쌓인 불확실성 지표 (시간·회전 경로 항)
   gyro: GyroStatus;
   t: number;
+  src?: 'os'; // 휴대폰 운영체제가 합성한 자세 (없으면 앱이 자이로를 적분한 값) (§26)
+  alt?: HeadingSnap; // 같은 순간 앱 적분값 (운영체제 값이 끊겼을 때 대신, 둘이 다르면 오차를 넓힘)
 }
 
 /** 방위 불확실성 모델. 현장 '되돌아오기 시험'으로 factor를 맞춘다 */
@@ -97,20 +99,50 @@ export const DEFAULT_HEADING_MODEL: HeadingModel = {
   baseDeg: 0.2, driftDegPerMin: 0.3, stillDriftDegPerMin: 0.03, pathPct: 0.02, scalePct: 1.0, factor: 1,
 };
 
+/**
+ * 운영체제 합성 자세(deviceorientation)의 불확실성 모델 (§26).
+ * 앱 화면이 잠깐 멈춰도 값이 이어지지만, 현장 확인 전이라 이동 중 오차를 앱 적분보다 크게 잡아 둔다.
+ */
+export const DEFAULT_OS_MODEL: HeadingModel = {
+  baseDeg: 0.3, driftDegPerMin: 0.5, stillDriftDegPerMin: 0.05, pathPct: 0.02, scalePct: 1.0, factor: 1,
+};
+
 export type HeadingLossReason = 'NO_SNAP' | 'NO_GYRO' | 'GYRO_BAD' | 'LOST';
 export interface HeadingDelta {
   known: boolean;
   dPsiDeg: number; // 대상 방위 − 기준 방위
   uncDeg: number; // δψ (모르면 180)
   reason?: HeadingLossReason;
+  src?: 'os' | 'app';
+  agree?: boolean; // 두 방법이 모두 이어졌고 서로의 오차 안에서 같음 → 한쪽만 확인됐어도 믿을 수 있음
+  mismatch?: boolean; // 두 방법이 서로 다른 값을 냄 → 오차를 그만큼 넓힘
 }
 
-/** 두 스냅샷 사이 방위 차이와 불확실성 */
-export function headingDelta(a: HeadingSnap | undefined, b: HeadingSnap | undefined, m: HeadingModel): HeadingDelta {
+/**
+ * 두 스냅샷 사이 방위 차이와 불확실성.
+ * 운영체제 자세가 이어졌으면 그 값을 쓰고, 끊겼으면 앱 적분값을 쓴다.
+ * 둘 다 있는데 서로의 오차를 넘게 다르면 어느 쪽이 맞는지 모르므로 차이만큼 오차를 넓힌다 (틀린 합격 방지).
+ */
+export function headingDelta(a: HeadingSnap | undefined, b: HeadingSnap | undefined, m: HeadingModel, mOs: HeadingModel = DEFAULT_OS_MODEL): HeadingDelta {
+  const pick = (s: HeadingSnap | undefined, os: boolean) => (!s ? undefined : (s.src === 'os') === os ? s : os ? undefined : s.alt);
+  const app = deltaOne(pick(a, false), pick(b, false), m);
+  const ao = pick(a, true), bo = pick(b, true);
+  if (!ao || !bo) return app;
+  const os = deltaOne(ao, bo, mOs);
+  if (!os.known) return app.known ? { ...app, src: 'app' } : os;
+  if (app.known) {
+    const gap = Math.abs(wrap180(os.dPsiDeg - app.dPsiDeg));
+    if (gap > os.uncDeg + app.uncDeg) return { ...os, src: 'os', uncDeg: Math.min(180, Math.max(os.uncDeg, gap)), mismatch: true };
+    return { ...os, src: 'os', agree: true };
+  }
+  return { ...os, src: 'os' };
+}
+
+function deltaOne(a: HeadingSnap | undefined, b: HeadingSnap | undefined, m: HeadingModel): HeadingDelta {
   const unknown = (reason: HeadingLossReason): HeadingDelta => ({ known: false, dPsiDeg: 0, uncDeg: 180, reason });
   if (!a || !b) return unknown('NO_SNAP');
   if (a.gyro === 'NONE' || b.gyro === 'NONE') return unknown('NO_GYRO');
-  if (a.gyro === 'BAD' || b.gyro === 'BAD') return unknown('GYRO_BAD');
+  if (b.gyro === 'BAD') return unknown('GYRO_BAD'); // 나중 값 기준: 기준을 잰 뒤 방향 확인을 통과했으면 기준을 다시 잴 필요 없음
   if (!a.chain || a.chain !== b.chain) return unknown('LOST');
   const d = wrap180(b.yawDeg - a.yawDeg);
   const unc = m.baseDeg + m.factor * (Math.max(0, b.accDeg - a.accDeg) + (m.scalePct / 100) * Math.abs(b.turnDeg - a.turnDeg));
@@ -118,9 +150,31 @@ export function headingDelta(a: HeadingSnap | undefined, b: HeadingSnap | undefi
   return { known: true, dPsiDeg: d, uncDeg: unc };
 }
 
+/**
+ * 보정(케이스·돌출부 기울기 M)을 방위에도 적용: 센서 기준 방위 → 뒷면 접촉판 기준 방위 (§26).
+ * R_센서 = Rz(ψ)·T(u_raw), R_판 = R_센서·M. 가파른 면에서 휴대폰 방향이 달라질 때 돌출부 기울기가 θ에 새는 것을 막는다.
+ */
+export function plateSnap(s: HeadingSnap, uRaw: V3, M: M3): HeadingSnap {
+  const Rb = matMul(matMul(rotMat(Z, s.yawDeg * DEG), rotFromTo(normalize(uRaw), Z)), M);
+  const out: HeadingSnap = { ...s, yawDeg: headingOf(Rb, [Rb[6], Rb[7], Rb[8]]) };
+  if (s.alt) out.alt = plateSnap(s.alt, uRaw, M);
+  return out;
+}
+
 /** 방위 불확실성 δψ와 기준면 기울기 α가 만드는 판정 오차 한계 [deg] */
 export function headingErrorBoundDeg(alphaRefDeg: number, uncDeg: number): number {
   return alignSensitivityDeg(alphaRefDeg, Math.min(180, uncDeg));
+}
+
+/**
+ * 대상 판 좌표에서 본 기준면 법선 (§26). 두 면의 실제 각도는 이 벡터와 ẑ 사이 각이다.
+ * 중력 방향만 비교하면(아래 yawAlignedRef) 연직축 둘레로 어긋난 성분이 안 보여, 면이 가파를수록
+ * 어긋남이 작게 나온다 (65° 면에서 최대 cos 65° ≈ 0.42배).
+ */
+export function refNormalInTarget(uRef: V3, uTgt: V3, dPsiDeg: number): V3 {
+  const Tr = rotFromTo(uRef, Z);
+  const Tt = rotFromTo(uTgt, Z);
+  return normalize(matVec(matMul(transpose(Tt), matMul(rotMat(Z, -dPsiDeg * DEG), Tr)), Z));
 }
 
 /**
@@ -131,10 +185,7 @@ export function headingErrorBoundDeg(alphaRefDeg: number, uncDeg: number): numbe
  * 두 입력은 같은 판(디바이스, 보정 후) 좌표의 상방 단위벡터.
  */
 export function yawAlignedRef(uRef: V3, uTgt: V3, dPsiDeg: number): V3 {
-  const Tr = rotFromTo(uRef, Z);
-  const Tt = rotFromTo(uTgt, Z);
-  const P = matMul(transpose(Tt), matMul(rotMat(Z, -dPsiDeg * DEG), Tr));
-  const m = matVec(P, Z);
+  const m = refNormalInTarget(uRef, uTgt, dPsiDeg);
   const S = rotFromTo(Z, m);
   return normalize(matVec(transpose(S), normalize(uTgt)));
 }
@@ -154,8 +205,75 @@ export const BREAK_REASON_LABEL: Record<BreakReason, string> = {
   OTHER: '기타',
 };
 
+/**
+ * deviceorientation (alpha, beta, gamma) → 디바이스→세계 회전.  R = Rz(α)·Rx(β)·Ry(γ) (W3C 규격)
+ */
+export function eulerToMat(alpha: number, beta: number, gamma: number): M3 {
+  return matMul(matMul(rotMat(Z, alpha * DEG), rotMat([1, 0, 0], beta * DEG)), rotMat([0, 1, 0], gamma * DEG));
+}
+/** 위의 역변환 (시뮬레이터용) */
+export function matToEuler(R: M3): [number, number, number] {
+  const b = Math.asin(Math.max(-1, Math.min(1, R[7])));
+  return [Math.atan2(-R[1], R[4]) * RAD, b * RAD, Math.atan2(-R[6], R[8]) * RAD];
+}
+
+/**
+ * 운영체제가 합성한 자세를 이어받는 추적기 (§26).
+ * 자이로 적분을 휴대폰 쪽에서 하므로 앱 화면이 잠깐 멈춰 값을 놓쳐도 방위가 어긋나지 않는다.
+ */
+export class OsHeading {
+  status: GyroStatus = 'UNCHECKED';
+  model: HeadingModel = { ...DEFAULT_OS_MODEL };
+  breaks = 0;
+  private R: M3 | null = null;
+  private session = Math.random().toString(36).slice(2, 8);
+  private seq = 0;
+  private chain = '';
+  private yaw = 0;
+  private turn = 0;
+  private acc = 0;
+  private t = 0;
+  private badFor = 0;
+
+  /** 새 자세 (정지 중에는 브라우저가 이벤트를 보내지 않을 수 있음) */
+  update(R: M3, t: number) {
+    if (this.R && this.chain) {
+      const phi = rotVecOf(matMul(transpose(this.R), R));
+      this.turn += matVec(this.R, phi)[2] * RAD;
+      this.acc += (this.model.pathPct / 100) * norm(phi) * RAD;
+    } else {
+      this.chain = `o${this.session}-${++this.seq}`;
+      this.turn = 0; this.acc = 0; this.badFor = 0;
+    }
+    this.R = R;
+    this.yaw = headingOf(R, [R[6], R[7], R[8]]);
+    this.t = t;
+  }
+  /** 가속도 표본마다: 시간 오차를 쌓고, 중력 방향이 5° 넘게 1초 이상 어긋나면 믿지 않고 새로 시작 */
+  tick(up: V3, quasi: boolean, still: boolean, dt: number, t: number) {
+    if (!this.R || !this.chain) return;
+    const m = this.model;
+    this.acc += ((still ? m.stillDriftDegPerMin : m.driftDegPerMin) * Math.max(0, dt)) / 60;
+    this.t = t;
+    this.badFor = quasi && still && angleBetweenDeg(up, [this.R[6], this.R[7], this.R[8]]) > 5 ? this.badFor + dt : 0;
+    if (this.badFor > 1) this.breakChain();
+  }
+  breakChain() {
+    if (this.chain) this.breaks++;
+    this.R = null;
+    this.chain = '';
+  }
+  get active() { return !!this.chain; }
+  snapshot(): HeadingSnap | undefined {
+    if (!this.chain) return undefined;
+    return { chain: this.chain, yawDeg: this.yaw, turnDeg: this.turn, accDeg: this.acc, gyro: this.status, t: this.t, src: 'os' };
+  }
+}
+
 /** 자이로 방향 추적기 */
 export class HeadingTracker {
+  /** 운영체제 합성 자세 (있으면 우선 사용) */
+  readonly os = new OsHeading();
   // 원시 rotationRate → rad/s 변환 (W3C 규격은 deg/s, 오른손 법칙)
   unitScale = DEG;
   sign: 1 | -1 = 1;
@@ -208,6 +326,8 @@ export class HeadingTracker {
   }
 
   breakChain(reason: BreakReason = 'OTHER') {
+    // 화면이 꺼지거나 센서가 멈추면 운영체제 자세의 방위 원점도 바뀔 수 있다
+    if (reason === 'HIDDEN' || reason === 'STOP' || reason === 'NO_GYRO') this.os.breakChain();
     if (this.q) this.noteBreak(reason);
     this.q = null;
     this.chain = '';
@@ -247,6 +367,7 @@ export class HeadingTracker {
     const dt = (t - this.lastT) / 1000;
     this.lastT = t;
     const quasi = Math.abs(magRatio - 1) < 0.03;
+    this.os.tick(up, quasi, this.still, Math.min(5, Math.max(0, dt)), t);
     if (this.q && dt <= 0 && dt > -0.001) return; // 같은 시각에 몰려 온 샘플(타이머 정밀도)은 건너뜀
     if (!this.q || !(dt > 0) || dt > 0.3) {
       if (this.q) this.noteBreak(dt > 0.3 ? 'GAP' : 'CLOCK');
@@ -312,6 +433,8 @@ export class HeadingTracker {
     const m = this.model;
     const drift = this.still ? m.stillDriftDegPerMin : this.biasKnown ? m.driftDegPerMin : 3 * m.driftDegPerMin;
     this.acc += (m.pathPct / 100) * norm(phi) * RAD + (drift * dt) / 60;
+    // 화면이 멈춘 동안(0.05초 넘는 빈틈)에는 그 사이 회전을 모른다 → 빈틈 × 각속도만큼 오차로 잡는다 (§26)
+    if (dt > 0.05) this.acc += (dt - 0.017) * Math.max(norm(om), norm(o0)) * RAD;
     this.uPrev = up;
     this.prevQuasi = quasi;
   }
@@ -360,6 +483,12 @@ export class HeadingTracker {
   get unitGuessK(): number { return this.regDen ? this.regNum / this.regDen : NaN; }
 
   snapshot(): HeadingSnap {
+    const app = this.appSnapshot();
+    const os = this.hasGyro ? this.os.snapshot() : undefined; // 자이로 없는 기기의 자세값은 방위가 없으므로 쓰지 않는다
+    return os ? { ...os, alt: app } : app;
+  }
+  /** 앱이 직접 적분한 값만 */
+  appSnapshot(): HeadingSnap {
     return {
       chain: this.q ? this.chain : '',
       yawDeg: this.yaw,

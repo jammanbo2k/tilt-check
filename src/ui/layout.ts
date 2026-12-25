@@ -1,5 +1,6 @@
 import { h, toast, svg } from './dom';
 import { sensors } from '../sensor/hub';
+import { IS_BETA } from '../db/idb';
 import { app, calStatus, ageText } from './state';
 
 const I = (d: string, extra = '') =>
@@ -18,7 +19,7 @@ function topbar(title: string, back: string | null, right?: Node | null) {
   return h('header', { class: 'topbar' },
     back !== null ? h('a', { class: 'back', href: back, 'aria-label': '뒤로', html: ICON.back }) : h('span', { class: 'back ph' }),
     h('h1', null, title),
-    right ?? (sensors.isSim ? h('span', { class: 'sim-badge' }, 'SIM') : h('span', { class: 'back ph' })));
+    right ?? (sensors.isSim ? h('span', { class: 'sim-badge' }, 'SIM') : IS_BETA ? h('span', { class: 'sim-badge' }, '시험판') : h('span', { class: 'back ph' })));
 }
 
 /** 작업 흐름 화면 (뒤로 가기 + 고정 버튼) */

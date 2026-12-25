@@ -1,21 +1,26 @@
 // 센서 소스 추상화: 실제 DeviceMotion / 개발용 시뮬레이터
 import { V3, M3, DEG, RAD, normalize, matVec, scale, add, rotFromTo, matMul, transpose, rotMat } from '../math/vec';
-import { rotVecOf } from './heading';
+import { rotVecOf, eulerToMat, matToEuler } from './heading';
 import { offsetMatrix } from '../math/calibration';
 
 /** a: accelerationIncludingGravity, w: rotationRate 를 디바이스 [x, y, z] 축 순서로 (deg/s 원시값, 없으면 null) */
 export type SampleListener = (a: V3, t: number, w: V3 | null) => void;
+/** 운영체제 합성 자세 (디바이스→세계 회전, 방위 원점은 임의) */
+export type OrientationListener = (R: M3, t: number) => void;
 
 export interface SensorSource {
   readonly kind: 'device' | 'sim';
   start(): Promise<void>;
   stop(): void;
   onSample(cb: SampleListener): void;
+  onOrientation(cb: OrientationListener): void;
 }
 
 /** iOS 13+ 는 사용자 제스처 안에서 권한 요청이 필요 */
 export async function requestMotionPermission(): Promise<'granted' | 'denied' | 'not-needed'> {
   const DME: any = (globalThis as any).DeviceMotionEvent;
+  const DOE: any = (globalThis as any).DeviceOrientationEvent;
+  if (DOE && typeof DOE.requestPermission === 'function') { try { await DOE.requestPermission(); } catch { /* 없어도 앱 적분으로 동작 */ } }
   if (DME && typeof DME.requestPermission === 'function') {
     try {
       const r = await DME.requestPermission();
@@ -42,6 +47,12 @@ export function rotationRateVec(r: { alpha: number | null; beta: number | null; 
 export class DeviceMotionSource implements SensorSource {
   readonly kind = 'device' as const;
   private cb: SampleListener | null = null;
+  private ocb: OrientationListener | null = null;
+  private ohandler = (ev: DeviceOrientationEvent) => {
+    // absolute = 나침반 기준. 철 구조물 옆에서는 크게 틀어지므로 쓰지 않는다
+    if (ev.absolute || ev.alpha == null || ev.beta == null || ev.gamma == null) return;
+    this.ocb?.(eulerToMat(ev.alpha, ev.beta, ev.gamma), performance.now());
+  };
   private handler = (ev: DeviceMotionEvent) => {
     const a = ev.accelerationIncludingGravity;
     if (!a || a.x == null || a.y == null || a.z == null) return;
@@ -51,12 +62,17 @@ export class DeviceMotionSource implements SensorSource {
     if (!('DeviceMotionEvent' in globalThis)) throw new Error('이 기기/브라우저는 DeviceMotion을 지원하지 않습니다.');
     if (!globalThis.isSecureContext) throw new Error('센서는 HTTPS 환경에서만 동작합니다.');
     window.addEventListener('devicemotion', this.handler);
+    window.addEventListener('deviceorientation', this.ohandler);
   }
   stop() {
     window.removeEventListener('devicemotion', this.handler);
+    window.removeEventListener('deviceorientation', this.ohandler);
   }
   onSample(cb: SampleListener) {
     this.cb = cb;
+  }
+  onOrientation(cb: OrientationListener) {
+    this.ocb = cb;
   }
 }
 
@@ -86,13 +102,15 @@ export interface SimState {
   gyroRad: boolean; // 구형 브라우저: rad/s 로 보고
   gyroInvert: boolean; // 부호 반전 보고
   noGyro: boolean;
+  noOs: boolean; // 운영체제 자세 이벤트 없음
+  osYawDrift: number; // 운영체제 방위 흐름 [°/분]
   g0: number;
 }
 
 export const simState: SimState = {
   faceAX: 0, faceAY: 0, fineAX: 0, fineAY: 0, yawDeg: 0, pieceYawDeg: 0,
   caseOx: 0.8, caseOy: -0.5, noiseDeg: 0.08, vibrateUntil: 0, wobbleUntil: 0, pauseUntil: 0, invertSign: false,
-  gyroBias: [0.04, -0.03, 0.05], gyroNoise: 0.05, gyroRad: false, gyroInvert: false, noGyro: false, g0: 9.80665,
+  gyroBias: [0.04, -0.03, 0.05], gyroNoise: 0.05, gyroRad: false, gyroInvert: false, noGyro: false, noOs: false, osYawDrift: 0, g0: 9.80665,
 };
 
 function gauss(): number {
@@ -152,6 +170,8 @@ const approach = (cur: number, tgt: number, maxStep: number) => (Math.abs(tgt - 
 export class SimulatorSource implements SensorSource {
   readonly kind = 'sim' as const;
   private cb: SampleListener | null = null;
+  private ocb: OrientationListener | null = null;
+  private t0 = 0;
   private timer: any = null;
   private cur: Pose | null = null;
   private prevR: M3 | null = null;
@@ -198,11 +218,21 @@ export class SimulatorSource implements SensorSource {
     this.prevPose = { ...this.cur };
     this.prevT = t;
     const moving = !!wob;
+    if (!s.noOs && !s.noGyro) {
+      // 실제 브라우저처럼 0.1° 단위로 반올림된 각도로 만들어 같은 변환을 거친다
+      this.t0 ||= t;
+      const r1 = (x: number) => Math.round(x * 10) / 10;
+      const e = matToEuler(matMul(rotMat(Zv, ((s.osYawDrift * (t - this.t0)) / 60000 + 37) * DEG), R));
+      this.ocb?.(eulerToMat(r1(e[0]), r1(e[1]), r1(e[2])), t);
+    }
     this.cb?.(accelFrom(R, s, t, moving), t, w);
   }
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+  }
+  onOrientation(cb: OrientationListener) {
+    this.ocb = cb;
   }
   onSample(cb: SampleListener) {
     this.cb = cb;

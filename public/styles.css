@@ -459,3 +459,11 @@ html.pocket-on, html.pocket-on body { overflow: hidden; }
 .piece-level .seg { font-size: 1.1rem; font-weight: 800; min-height: 48px; }
 .piece-name-line { display: flex; align-items: baseline; justify-content: center; gap: 10px; color: var(--ink-2); }
 .piece-name-line .piece-preview { font-size: 1.6rem; color: var(--ink); letter-spacing: .02em; }
+
+/* ── 블록 자세 안내 (§26) ── */
+.fitbox { border-radius: var(--r-panel); padding: 14px 16px; margin: 0 0 12px; background: var(--pass-soft); }
+.fitbox b { display: block; font-size: 1.05rem; }
+.fitbox p { margin: 4px 0 0; font-size: .92rem; color: var(--ink-2); }
+.fitbox .btn { margin-top: 12px; }
+.fitbox.care, .fitbox.hard { background: var(--warn-soft); }
+.fitbox.hard { box-shadow: inset 4px 0 0 var(--warn); }

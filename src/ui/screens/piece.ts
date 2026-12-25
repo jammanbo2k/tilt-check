@@ -1,15 +1,15 @@
 // 작업 블록 설정 / 기준 측정 진입 / 대상 PIECE 번호 입력 / PIECE 상세·편집
-import { h, toast, field, svg, fmt } from '../dom';
+import { h, toast, field, svg, fmt, ask } from '../dom';
 import { screen, tabScreen, badge } from '../layout';
 import { linkLine } from '../headingStatus';
 import { pocketButton, isPocket, pocketSoon } from '../pocket';
 import { pieceKey, parsePieceName, makePieceName, LEVELS, LEVEL_LABEL, Level } from '../../db/pieceName';
 import { BRACKET_DIMS } from '../../db/types';
-import { verdictOf, VERDICT_LABEL, VERDICT_BADGE, VERDICT_ICO, VERDICT_CLS, thetaText } from '../verdict';
+import { verdictOfM, verdictText, VERDICT_BADGE, VERDICT_ICO, VERDICT_CLS, thetaText } from '../verdict';
 import { app, ageText } from '../state';
 import {
   listHulls, listBlocks, listPieces, findOrCreateHull, findOrCreateBlock, findPiece, savePiece, getPiece,
-  piecePath, pathLabel, listTargetsOf, measurementsOf, saveSettings, normNo, latestRef, getHull, getBlock,
+  piecePath, pathLabel, listTargetsOf, measurementsOf, saveSettings, normNo, latestRef, getHull, getBlock, movePieceToBlock,
 } from '../../db/repo';
 import { Piece, Block, Hull, CODE_LABEL, KIND_LABEL, QUALITY_FLAG_LABEL } from '../../db/types';
 import { uuid } from '../../db/idb';
@@ -49,6 +49,14 @@ export function standardPieceFields(): Pick<Piece, 'alignCode' | 'root' | 'axesC
   };
 }
 
+/** 한 글자만 더하거나 빠지거나 바뀐 번호인지 (E27S ↔ E270S). 끝 글자만 다른 좌·우현(E27P/E27S)과 연속 번호는 정상으로 본다 */
+export function similarNo(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) !== 1) return false;
+  const [s, l] = a.length < b.length ? [a, b] : [b, a];
+  for (let i = 0; i < l.length; i++) if (l.slice(0, i) + l.slice(i + 1) === s) return true;
+  return false;
+}
+
 /** 작업 블록 설정·변경 */
 export async function blockScreen(_p: any, q: URLSearchParams): Promise<HTMLElement> {
   const s = app.settings;
@@ -64,6 +72,17 @@ export async function blockScreen(_p: any, q: URLSearchParams): Promise<HTMLElem
     hn = normNo(hn); bn = normNo(bn);
     if (!hn || !bn) return toast('호선과 블록을 입력하세요.', 'warn');
     if (!regexOk(s.hullRegex, hn) || !regexOk(s.blockRegex, bn)) return toast('번호 형식이 설정의 규칙과 다릅니다.', 'warn');
+    const known = hulls.find((x) => normNo(x.hullNo) === hn);
+    if (known) {
+      const names = (await listBlocks(known.id)).map((b) => b.blockNo);
+      const near = names.some((x) => normNo(x) === bn) ? undefined : names.find((x) => similarNo(normNo(x), bn));
+      if (near) {
+        const v = await ask('블록 번호를 확인하세요', `${hn}에 비슷한 블록 ${near}이(가) 이미 있습니다. 지금 입력한 번호는 ${bn}입니다.`, [
+          { label: `${near}으로 작업`, value: 'near', kind: 'primary' }, { label: `${bn}은 새 블록`, value: 'new' }]);
+        if (!v) return;
+        if (v === 'near') bn = normNo(near);
+      }
+    }
     const hh = await findOrCreateHull(hn);
     await findOrCreateBlock(hh.id, bn);
     await saveSettings({ lastHullNo: hn, lastBlockNo: bn });
@@ -164,9 +183,9 @@ export async function targetEntry(): Promise<HTMLElement> {
   const rows = await Promise.all(targets.slice(0, 30).map(async (t) => {
     const last = (await measurementsOf(t.id)).filter((m) => m.result).pop();
     return h('a', { class: 'res-row', href: last ? `#/result/${last.id}` : `#/measure/${t.id}` },
-      h('span', { class: `res-ico ${!last ? 'r' : VERDICT_CLS[verdictOf(last.result!)]}` }, !last ? '·' : VERDICT_ICO[verdictOf(last.result!)]),
+      h('span', { class: `res-ico ${!last ? 'r' : VERDICT_CLS[verdictOfM(last)]}` }, !last ? '·' : VERDICT_ICO[verdictOfM(last)]),
       h('div', null, h('b', null, t.pieceNo, t.bracketType ? h('span', { class: 'type-tag' }, BRACKET_DIMS[t.bracketType].code) : null), h('span', { class: 'when' }, last ? ageText(Date.now() - last.createdAt) : '측정 전')),
-      h('div', { class: 'val' }, last ? thetaText(last.result!) : '', h('small', null, !last ? '' : VERDICT_LABEL[verdictOf(last.result!)])));
+      h('div', { class: 'val' }, last ? thetaText(last.result!) : '', h('small', null, !last ? '' : verdictText(last))));
   }));
   return tabScreen('target', '대상 측정', {}, blockCard(blockLabel, '#/target'),
     h('div', { class: 'piece-entry' },
@@ -194,6 +213,22 @@ export async function pieceFormScreen(params: Record<string, string>): Promise<H
   if (!p) throw new Error('PIECE를 찾을 수 없습니다.');
   const pieceI = h('input', { value: p.pieceNo }) as HTMLInputElement;
   const note = h('input', { value: p.note ?? '' }) as HTMLInputElement;
+  // 다른 블록에서 잰 것으로 잘못 기록했을 때 옮기기 (§26)
+  const here = await piecePath(p);
+  const others: { hull: Hull; block: Block }[] = [];
+  if (p.role === 'TARGET') for (const hh of await listHulls()) for (const b of await listBlocks(hh.id)) if (b.id !== p.blockId) others.push({ hull: hh, block: b });
+  const moveSel = h('select', null, h('option', { value: '' }, '블록을 고르세요'), others.map((o) => h('option', { value: o.block.id }, `${o.hull.hullNo} / ${o.block.blockNo}`))) as HTMLSelectElement;
+  const moveCard = others.length ? h('div', { class: 'card' }, h('h3', null, '다른 블록으로 옮기기'),
+    h('p', { class: 'hint' }, `지금 ${here.hull.hullNo} / ${here.block.blockNo}에 있습니다. 작업 블록을 잘못 두고 쟀을 때 쓰세요. 측정값과 판정은 바뀌지 않습니다.`),
+    field('옮길 블록', moveSel),
+    h('button', { class: 'btn', onclick: async () => {
+      const to = others.find((o) => o.block.id === moveSel.value);
+      if (!to) return toast('옮길 블록을 고르세요.', 'warn');
+      const label = `${to.hull.hullNo} / ${to.block.blockNo}`;
+      const v = await ask('블록 옮기기', `${p.pieceNo}의 측정 ${(await measurementsOf(p.id)).length}건을 ${label}(으)로 옮깁니다.`, [{ label: '옮기기', value: 'y', kind: 'primary' }, { label: '취소', value: '' }]);
+      if (v !== 'y') return;
+      try { const id = await movePieceToBlock(p, to.block.id); toast(`${label}(으)로 옮겼습니다.`, 'ok'); go(`#/piece/${id}`); } catch (e: any) { toast(String(e.message ?? e), 'err'); }
+    } }, '옮기기')) : null;
   return screen('PIECE 편집', `#/piece/${p.id}`,
     h('div', { class: 'card' },
       field('PIECE 번호', pieceI), field('메모', note),
@@ -204,7 +239,7 @@ export async function pieceFormScreen(params: Record<string, string>): Promise<H
           toast('저장했습니다.', 'ok');
           go(`#/piece/${p.id}`);
         } catch (e: any) { toast(String(e.message ?? e), 'err'); }
-      } }, '저장')));
+      } }, '저장')), moveCard);
 }
 
 /** PIECE 상세 */
@@ -220,7 +255,7 @@ export async function pieceDetailScreen(params: Record<string, string>): Promise
         h('b', null, KIND_LABEL[m.kind]),
         h('div', { class: 'muted' }, `${new Date(m.createdAt).toLocaleString()} · ${m.inspector}`),
         m.qualityFlags.length ? h('div', { class: 'flags' }, m.qualityFlags.map((f) => h('span', { class: 'flag' }, QUALITY_FLAG_LABEL[f] ?? f))) : null),
-      r ? h('div', { class: 'right' }, badge(VERDICT_LABEL[verdictOf(r)], VERDICT_BADGE[verdictOf(r)]), h('div', { class: 'muted' }, `θ ${thetaText(r)}`))
+      r ? h('div', { class: 'right' }, badge(verdictText(m), VERDICT_BADGE[verdictOfM(m)]), h('div', { class: 'muted' }, `θ ${thetaText(r)}`))
         : h('div', { class: 'right' }, h('div', null, `α ${fmt(m.alphaDeg, 1)}°`), m.driftDeg !== undefined ? h('div', { class: 'muted' }, `드리프트 ${fmt(m.driftDeg, 3)}°`) : null));
   });
   const extra: HTMLElement[] = [];
@@ -229,7 +264,7 @@ export async function pieceDetailScreen(params: Record<string, string>): Promise
     const tgEls = await Promise.all(tg.map(async (t) => {
       const last = (await measurementsOf(t.id)).filter((m) => m.result).pop();
       return h('a', { class: 'list-item', href: `#/piece/${t.id}` }, h('b', null, t.pieceNo),
-        last?.result ? badge(verdictOf(last.result) === 'FAIL' ? last.result.codes.filter((c) => c !== 'UNOBS').map((c) => CODE_LABEL[c]).join('·') : VERDICT_LABEL[verdictOf(last.result)], VERDICT_BADGE[verdictOf(last.result)]) : badge('미측정', 'neutral'));
+        last?.result ? badge(verdictOfM(last) === 'FAIL' ? last.result.codes.filter((c) => c !== 'UNOBS').map((c) => CODE_LABEL[c]).join('·') : verdictText(last), VERDICT_BADGE[verdictOfM(last)]) : badge('미측정', 'neutral'));
     }));
     const lr = await latestRef(p.id);
     extra.push(h('div', { class: 'card' },
@@ -246,7 +281,7 @@ export async function pieceDetailScreen(params: Record<string, string>): Promise
   const hasTgt = ms.some((m) => m.kind.startsWith('TGT'));
   return screen(pathLabel(pp), '#/records',
     h('div', { class: 'card' },
-      h('div', { class: 'row between' }, badge(`${ROLE_LABEL[p.role]} PIECE`, p.role === 'REFERENCE' ? 'info' : 'neutral'), h('a', { class: 'btn small', href: `#/piece/${p.id}/edit` }, '번호·메모 편집')),
+      h('div', { class: 'row between' }, badge(`${ROLE_LABEL[p.role]} PIECE`, p.role === 'REFERENCE' ? 'info' : 'neutral'), h('a', { class: 'btn small', href: `#/piece/${p.id}/edit` }, '번호·블록 편집')),
       h('table', { class: 'kv' },
         h('tr', null, h('th', null, '정렬'), h('td', null, `${ALIGN_LABEL[p.alignCode]}을 normal 부재에 밀착`)),
         p.note ? h('tr', null, h('th', null, '메모'), h('td', null, p.note)) : null),

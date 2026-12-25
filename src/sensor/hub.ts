@@ -42,6 +42,7 @@ class SensorHub {
       if (m > 0) this.heading.update([v[0] / m, v[1] / m, v[2] / m], m / this.g0, w, t);
       for (const s of this.subs) s(v, t);
     });
+    this.source.onOrientation((R, t) => this.heading.os.update(R, t));
     // 화면이 꺼지거나 다른 앱으로 가면 방향 추적이 끊긴다
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.heading.breakChain('HIDDEN'); });
     await this.source.start();

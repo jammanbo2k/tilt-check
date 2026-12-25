@@ -1,7 +1,7 @@
 // 기록 조회: 트리 탐색 + 통합 검색
 import { h, fmt } from '../dom';
 import { tabScreen, badge } from '../layout';
-import { verdictOf, VERDICT_LABEL, VERDICT_BADGE, thetaText } from '../verdict';
+import { verdictOfM, verdictText, VERDICT_BADGE, thetaText } from '../verdict';
 import { getAll } from '../../db/idb';
 import { Hull, Block, Piece, Measurement, CODE_LABEL, QUALITY_FLAG_LABEL } from '../../db/types';
 
@@ -17,8 +17,8 @@ export async function recordsScreen(_p: any, q: URLSearchParams): Promise<HTMLEl
 
   const qI = h('input', { type: 'search', placeholder: '호선·블록·PIECE 번호 일부', value: q.get('q') ?? '' }) as HTMLInputElement;
   const resSel = h('select', null,
-    [['', '판정 전체'], ['PASS', '합격'], ['FAIL', '불합격'], ['UNDET', '판정 불가'], ['MANUAL', '수작업'], ['REMARK', '마킹 재확인'], ['TRIM', '트리밍'], ['NONE', '미판정'], ['FLAG', '품질 플래그 있음']]
-      .map(([v, l]) => h('option', { value: v }, l))) as HTMLSelectElement;
+    [['', '판정 전체'], ['PASS', '합격'], ['FAIL', '불합격'], ['UNDET', '판정 불가·확인'], ['RECHECK', '재확인 필요'], ['MANUAL', '수작업'], ['REMARK', '마킹 재확인'], ['TRIM', '트리밍'], ['NONE', '미판정'], ['FLAG', '품질 플래그 있음']]
+      .map(([v, l]) => h('option', { value: v, selected: v === (q.get('res') ?? '') }, l))) as HTMLSelectElement;
   const perSel = h('select', null, [['0', '기간 전체'], ['1', '오늘'], ['7', '7일'], ['30', '30일']].map(([v, l]) => h('option', { value: v }, l))) as HTMLSelectElement;
   const insp = h('input', { type: 'search', placeholder: '측정자' }) as HTMLInputElement;
   const out = h('div');
@@ -31,7 +31,7 @@ export async function recordsScreen(_p: any, q: URLSearchParams): Promise<HTMLEl
         h('b', null, p.pieceNo), ' ', badge(p.role === 'REFERENCE' ? '기준' : '대상', p.role === 'REFERENCE' ? 'info' : 'neutral'),
         h('div', { class: 'muted' }, m ? `${new Date(m.createdAt).toLocaleString()} · ${countBy.get(p.id)}건` : '측정 없음'),
         m?.qualityFlags.length ? h('div', { class: 'flags' }, m.qualityFlags.map((f) => h('span', { class: 'flag' }, QUALITY_FLAG_LABEL[f] ?? f))) : null),
-      r ? h('div', { class: 'right' }, badge(verdictOf(r) === 'FAIL' ? r.codes.filter((c) => c !== 'UNOBS').map((c) => CODE_LABEL[c]).join('·') : VERDICT_LABEL[verdictOf(r)], verdictOf(r) === 'FAIL' && r.codes.includes('MANUAL') ? 'warn' : VERDICT_BADGE[verdictOf(r)]), h('div', { class: 'muted' }, `θ ${thetaText(r)}`))
+      r ? h('div', { class: 'right' }, badge(verdictOfM(m!) === 'FAIL' ? r.codes.filter((c) => c !== 'UNOBS').map((c) => CODE_LABEL[c]).join('·') : verdictText(m!), verdictOfM(m!) === 'FAIL' && r.codes.includes('MANUAL') ? 'warn' : VERDICT_BADGE[verdictOfM(m!)]), h('div', { class: 'muted' }, `θ ${thetaText(r)}`))
         : m ? h('div', { class: 'right muted' }, `α ${fmt(m.alphaDeg, 1)}°`) : null);
   };
 
@@ -45,9 +45,10 @@ export async function recordsScreen(_p: any, q: URLSearchParams): Promise<HTMLEl
     if (insp.value.trim() && !meas.some((x) => x.pieceId === p.id && x.inspector.includes(insp.value.trim()))) return false;
     const r = m?.result;
     switch (resSel.value) {
-      case 'PASS': return !!r?.pass;
-      case 'FAIL': return !!r && !r.pass;
-      case 'UNDET': return !!r && !!r.undetermined;
+      case 'PASS': return !!r && verdictOfM(m!) === 'PASS';
+      case 'FAIL': return !!r && verdictOfM(m!) === 'FAIL';
+      case 'UNDET': return !!r && verdictOfM(m!) === 'UNDET';
+      case 'RECHECK': return !!m?.recheck;
       case 'MANUAL': case 'REMARK': case 'TRIM': return !!r && r.codes.includes(resSel.value as any);
       case 'NONE': return !r;
       case 'FLAG': return !!m?.qualityFlags.some((f) => f !== 'IMPORTED' && f !== 'SIM');

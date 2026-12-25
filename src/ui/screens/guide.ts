@@ -41,5 +41,10 @@ export function guideScreen(_p: any, q: URLSearchParams): HTMLElement {
               h('li', null, '② 수직판 방향은 PIECE마다 달라 휴대폰 머리 방향도 기준 때와 다릅니다. 앱이 자이로로 그 차이를 이어받으니, 기준을 잰 뒤에는 앱을 켠 채(주머니 모드) 들고 오세요. 화면이 꺼지면 기준을 다시 재야 합니다.')))));
   };
   draw();
-  return screen('사용 안내', '#/', h('div', { class: 'segbar guide-tabs' }, btns), host);
+  const purpose = h('details', { class: 'card more' }, h('summary', null, '이 앱이 하는 일과 하지 않는 일'),
+    h('ul', { class: 'notes' },
+      h('li', null, h('b', null, '하는 일: '), '브라켓 ① 수평판이 같은 블록의 기준 STIFFENER와 평행한지 현장에서 확인하고, 가용접 단계에서 어느 쪽을 얼마나 고칠지 알려 줍니다.'),
+      h('li', null, h('b', null, '하지 않는 일: '), '검사 성적서나 정식 계측을 대신하지 않습니다. 위치(마킹선)·치수·용접 품질은 보지 않습니다.'),
+      h('li', null, h('b', null, '확실하지 않으면: '), '합격으로 처리하지 않고 이유와 다음에 할 일을 알려 줍니다.')));
+  return screen('사용 안내', '#/', purpose, h('div', { class: 'segbar guide-tabs' }, btns), host);
 }

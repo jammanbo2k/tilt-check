@@ -1,9 +1,12 @@
 // 판정 3단 표시 (합격 / 수정 필요 / 판정 불가) — §16
 import { fmt } from './dom';
-import type { StoredResult } from '../db/types';
+import type { Measurement, StoredResult } from '../db/types';
 
 export type Verdict = 'PASS' | 'FAIL' | 'UNDET';
-export const verdictOf = (r: StoredResult): Verdict => (r.pass ? 'PASS' : r.undetermined ? 'UNDET' : 'FAIL');
+export const verdictOf = (r: StoredResult): Verdict => (r.pass ? 'PASS' : r.undetermined || r.implausible ? 'UNDET' : 'FAIL');
+/** 측정 기록 기준 (예전 계산의 합격을 다시 확인해야 하면 합격으로 보이지 않게, §26) */
+export const verdictOfM = (m: Measurement): Verdict => (m.recheck ? 'UNDET' : verdictOf(m.result!));
+export const verdictText = (m: Measurement): string => (m.recheck ? '재확인 필요' : m.result!.implausible ? '측정 확인' : VERDICT_LABEL[verdictOf(m.result!)]);
 export const VERDICT_LABEL: Record<Verdict, string> = { PASS: '합격', FAIL: '수정 필요', UNDET: '판정 불가' };
 export const VERDICT_ICO: Record<Verdict, string> = { PASS: '✓', FAIL: '!', UNDET: '?' };
 /** res-ico 클래스 */

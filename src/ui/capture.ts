@@ -3,7 +3,8 @@ import { h, beep, vibrate, fmt } from './dom';
 import { sensors } from '../sensor/hub';
 import { isPocket } from './pocket';
 import { SampleWindow, StabilityTracker } from '../sensor/filter';
-import { applyCalibration } from '../math/calibration';
+import { applyCalibration, offsetMatrix } from '../math/calibration';
+import { plateSnap } from '../sensor/heading';
 import { deviceToPiece, AlignCode } from '../math/frames';
 import { pieceAngles } from '../math/compare';
 import { V3 } from '../math/vec';
@@ -17,6 +18,12 @@ export interface CaptureOpts {
   buttonLabel?: string;
   manualStart?: boolean; // true: 「측정」을 눌러야 안정 판정·자동 캡처를 시작 (대상 측정, v1.10)
   onCapture: (pt: MeasPoint, relaxed: boolean) => void;
+}
+
+/** 지금 방위 스냅샷 (보정이 있으면 뒷면 접촉판 기준으로) */
+export function platedSnapshot(uRaw: V3, useCal = true) {
+  const s = sensors.heading.snapshot();
+  return useCal && app.cal ? plateSnap(s, uRaw, offsetMatrix(app.cal.ox, app.cal.oy)) : s;
 }
 
 export function captureWidget(o: CaptureOpts) {
@@ -50,7 +57,7 @@ export function captureWidget(o: CaptureOpts) {
     armed = true;
     win.reset(); tracker.reset(); startedAt = performance.now();
     startBtn.style.display = 'none'; btn.style.display = '';
-    state.textContent = '손을 떼고 기다리세요'; state.className = 'stab-state';
+    state.textContent = holdText(); state.className = 'stab-state';
   };
   const disarm = () => {
     armed = false;
@@ -60,6 +67,9 @@ export function captureWidget(o: CaptureOpts) {
     sub.textContent = ' ';
   };
   const el = h('div', { class: 'capture' }, ring, h('div', { class: 'cap-side' }, state, sub), warn, btn, startBtn);
+  // 가파른 면에서는 손을 떼면 미끄러지므로 안내를 바꾼다 (§26)
+  let steep = false;
+  const holdText = () => (steep ? '면에 밀착해 누른 채 움직이지 마세요' : '손을 떼고 기다리세요');
   const setRing = (p: number) => { rp.style.strokeDashoffset = String(C * (1 - p)); };
 
   function current(): { raw: V3; corr: V3 } | null {
@@ -74,7 +84,7 @@ export function captureWidget(o: CaptureOpts) {
     if (!st.mean || captured) return;
     captured = true;
     const corr = o.useCal === false ? st.mean : applyCalibration(st.mean, app.cal);
-    const pt: MeasPoint = { uRaw: st.mean, uCorr: corr, samples: st.n, stdDeg: st.stdDeg, semDeg: st.semDeg, durationS: (performance.now() - startedAt) / 1000, heading: sensors.heading.snapshot() };
+    const pt: MeasPoint = { uRaw: st.mean, uCorr: corr, samples: st.n, stdDeg: st.stdDeg, semDeg: st.semDeg, durationS: (performance.now() - startedAt) / 1000, heading: platedSnapshot(st.mean, o.useCal !== false) };
     beep('ok', s.sound);
     vibrate([60, 40, 60]);
     btn.disabled = true;
@@ -106,6 +116,7 @@ export function captureWidget(o: CaptureOpts) {
     if (cur) {
       const u = o.align ? deviceToPiece(cur.corr, o.align) : cur.corr;
       const pa = pieceAngles(u);
+      steep = pa.alpha > 20 && pa.alpha < 160;
       sub.textContent = `면 기울기 ${fmt(pa.alpha, 2)}° · 샘플 ${st.n}${st.rejected ? ` (흔들림 제외 ${st.rejected})` : ''}`;
     }
     setRing(stab.progress);
@@ -119,7 +130,7 @@ export function captureWidget(o: CaptureOpts) {
       state.textContent = '그대로 두세요';
       state.className = 'stab-state mid';
     } else {
-      const why = st.n < 20 ? (o.manualStart ? '손을 떼고 기다리세요' : '센서 값을 받는 중') : st.stdDeg > tracker.cfg.motionThrDeg ? '손을 떼고 기다리세요' : '값을 모으는 중';
+      const why = st.n < 20 ? (o.manualStart ? holdText() : '센서 값을 받는 중') : st.stdDeg > tracker.cfg.motionThrDeg ? holdText() : '값을 모으는 중';
       state.textContent = why;
       state.className = 'stab-state';
     }

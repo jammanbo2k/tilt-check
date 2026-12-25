@@ -122,7 +122,7 @@ export function decompose(uRef: V3, uTgt: V3, r: V3, h: V3, sigmaThr = 0.26, max
 
 // ───────────────────────── 판정 ─────────────────────────
 
-export type ResultCode = 'PASS' | 'ADJUST' | 'MANUAL' | 'REMARK' | 'TRIM' | 'UNOBS' | 'UNDET';
+export type ResultCode = 'PASS' | 'ADJUST' | 'MANUAL' | 'REMARK' | 'TRIM' | 'UNOBS' | 'UNDET' | 'CHECK';
 
 /**
  * 루트선 정보. 치수(lengthMm 등)는 선택:
@@ -159,6 +159,14 @@ export interface EvalInput {
    * !known: 방위를 모름 → 기울기 크기만으로 범위 판정. 생략 시 방위가 정확히 같다고 본다(구 동작).
    */
   heading?: { known: boolean; uncDeg: number };
+  /**
+   * 대상 판(PIECE 좌표)에서 본 기준면 법선 (§26). 방위를 알 때만.
+   * 있으면 θ = 두 면의 실제 각도, 수정각 = 그 법선으로 보내는 회전을 루트·판 방향으로 나눈 값.
+   * 없으면 중력 방향만 비교한다 (가파른 면에서 θ가 작게 나오는 옛 방식, 방위를 모를 때).
+   */
+  refNormal?: V3;
+  /** 확실히 이보다 크면 브라켓이 아니라 측정이 잘못된 것으로 본다 → 다시 재기 안내 (§26) */
+  implausibleDeg?: number;
   /**
    * 수정 안내를 모서리 이동량(mm)으로 (§20, 브라켓 타입).
    * 앞뒤 = 깊이 × tan(앞뒤 각), 좌우 = 루트 방향 길이 × tan(좌우 각). 판정 분류는 바꾸지 않는다.
@@ -235,6 +243,7 @@ export interface EvalResult {
   errBoundDeg?: number; // 방위 불확실성이 만드는 θ 오차 한계
   thetaLoDeg?: number; // 참 θ 범위
   thetaHiDeg?: number;
+  implausible?: boolean; // 브라켓으로 나올 수 없는 값 (측정 확인 필요)
   large: boolean;
   steps: GuideStep[];
   notes: string[];
@@ -248,9 +257,19 @@ export function evaluate(inp: EvalInput): EvalResult {
   const uTgt = normalize(inp.uTgt);
   const A = pieceAngles(uRef);
   const B = pieceAngles(uTgt);
-  const thetaDeg = angleBetweenDeg(uRef, uTgt);
-  const dXdeg = B.aX - A.aX;
-  const dYdeg = B.aY - A.aY;
+  const N = inp.refNormal && (inp.heading?.known ?? true) ? normalize(inp.refNormal) : undefined;
+  const Zn: V3 = [0, 0, 1];
+  // 대상 법선(ẑ)을 기준 법선(N)으로 보내는 몸체 회전벡터 [rad] — 판 안의 축만 가지므로 루트·판 방향으로 정확히 나뉜다
+  let corr: V3 | undefined;
+  if (N) {
+    const ax = cross(Zn, N);
+    const s = Math.hypot(ax[0], ax[1], ax[2]);
+    const ang = Math.atan2(s, N[2]);
+    corr = s < 1e-12 ? (N[2] > 0 ? [0, 0, 0] : [Math.PI, 0, 0]) : scale(ax, ang / s);
+  }
+  const thetaDeg = N ? angleBetweenDeg(N, Zn) : angleBetweenDeg(uRef, uTgt);
+  const dXdeg = corr ? -corr[0] * RAD : B.aX - A.aX;
+  const dYdeg = corr ? -corr[1] * RAD : B.aY - A.aY;
   const L = inp.normalLengthMm;
   const tipMm = has(L) ? L * Math.tan(thetaDeg * DEG) : undefined;
   const large = Math.max(Math.abs(dXdeg), Math.abs(dYdeg)) > (inp.largeAngleDeg ?? 3);
@@ -258,6 +277,7 @@ export function evaluate(inp: EvalInput): EvalResult {
   const R = inp.root;
   const { r, h } = rootFrame(R.edge, R.customHAngleDeg);
   const dec = decompose(uRef, uTgt, r, h, inp.sigmaThr);
+  if (corr) Object.assign(dec, { cRootDeg: dot(corr, r) * RAD, cTwistDeg: dot(corr, h) * RAD, unobservable: undefined });
   const cr = dec.cRootDeg * DEG;
   const chh = dec.cTwistDeg * DEG;
   const dims = has(R.lengthMm) && has(R.heightMm);
@@ -289,10 +309,12 @@ export function evaluate(inp: EvalInput): EvalResult {
   const tipOf = (deg: number) => (has(L) ? L * Math.tan(deg * DEG) : undefined);
   const tipOk = (deg: number) => { const t = tipOf(deg); return t === undefined || inp.tolTipMm === undefined || t <= inp.tolTipMm; };
   const pass = thetaHi <= inp.tolAngleDeg && tipOk(thetaHi);
-  const surelyFail = thetaLo > inp.tolAngleDeg || !tipOk(thetaLo);
+  const implausible = inp.implausibleDeg !== undefined && thetaLo > inp.implausibleDeg;
+  const surelyFail = !implausible && (thetaLo > inp.tolAngleDeg || !tipOk(thetaLo));
   const undetermined = !pass && !surelyFail;
   const codes: ResultCode[] = [];
   if (pass) codes.push('PASS');
+  else if (implausible) codes.push('CHECK');
   else if (undetermined) codes.push('UNDET');
   else if (dims && markShiftMm !== undefined && gapMm !== undefined) {
     const remark = markShiftMm > (R.tolMarkMm ?? Infinity);
@@ -311,7 +333,7 @@ export function evaluate(inp: EvalInput): EvalResult {
   const steps: GuideStep[] = [];
   // 허용치의 1/4보다 작은 성분은 안내하지 않음 (현장 혼선 방지)
   const minStep = Math.max(0.01, 0.25 * inp.tolAngleDeg);
-  if (!pass && H.known) {
+  if (!pass && H.known && !implausible) {
     if (Math.abs(dec.cRootDeg) >= minStep) {
       const toProtrude = dec.cRootDeg > 0; // c_r>0 → 판 상단이 +n(돌출 쪽)으로
       const dir = toProtrude ? TM.up : TM.down;
@@ -362,7 +384,8 @@ export function evaluate(inp: EvalInput): EvalResult {
   }
 
   const notes: string[] = [];
-  if (undetermined) {
+  if (implausible) notes.push(`${fmt(thetaDeg, 1)}° 차이는 브라켓이 틀어진 값으로 보기 어렵습니다. 휴대폰이 ① 수평판에 밀착됐는지, 빨간 변이 맞는 쪽인지 확인하고 다시 재세요.`);
+  else if (undetermined) {
     if (!H.known)
       notes.push(`휴대폰 방향 정보가 없어 기울기 크기만으로 판정했습니다. 실제 θ는 ${fmt(thetaLo, 2)}°~${fmt(thetaHi, 2)}° 사이입니다. 기준을 다시 재고 앱을 켠 채 휴대폰을 들고 오면 바로 판정됩니다.`);
     else if (errBound >= 0.5 * inp.tolAngleDeg)
@@ -370,8 +393,8 @@ export function evaluate(inp: EvalInput): EvalResult {
     else
       notes.push(`판정 오차 ±${fmt(errBound, 2)}° 때문에 확정할 수 없습니다. θ를 ${fmt(inp.tolAngleDeg - errBound, 2)}° 이하로 더 맞추면 합격이 확정됩니다.`);
   }
-  if (!pass && H.known && TM.note) notes.push(TM.note);
-  if (large) notes.push('수정각이 3°를 넘습니다. 1차로 대략 맞춘 뒤 재측정하세요 (반복 모드).');
+  if (!pass && H.known && !implausible && TM.note) notes.push(TM.note);
+  if (large && !implausible) notes.push('수정각이 3°를 넘습니다. 1차로 대략 맞춘 뒤 재측정하세요 (반복 모드).');
   if (dec.unobservable) {
     const what = dec.unobservable.kind === 'HINGE' ? '경첩(루트선 축) 회전' : dec.unobservable.kind === 'TWIST' ? '비틀기' : '경첩·비틀기 혼합 회전';
     notes.push(`판정 불가 성분: ${what} — 이 자세에서는 휴대폰으로 확인할 수 없습니다. 마킹선과 normal 부재 거리 실측으로 확인하세요.`);
@@ -388,7 +411,7 @@ export function evaluate(inp: EvalInput): EvalResult {
     sigmaMin: dec.sigmaMin, unobservable: dec.unobservable,
     plateTopMm, hingeTipMm, twistShiftMm, markShiftMm, gapMm, sagShiftMm, equivPosMm,
     codes, pass, large, steps, notes,
-    undetermined, headingKnown: H.known, errBoundDeg: errBound, thetaLoDeg: thetaLo, thetaHiDeg: thetaHi,
+    undetermined, implausible: implausible || undefined, headingKnown: H.known, errBoundDeg: errBound, thetaLoDeg: thetaLo, thetaHiDeg: thetaHi,
   };
 }
 

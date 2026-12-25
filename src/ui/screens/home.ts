@@ -12,7 +12,8 @@ import { coverGuideHTML } from '../../viz/guides';
 import { linkLine } from '../headingStatus';
 import { pocketButton } from '../pocket';
 import { fmt } from '../dom';
-import { verdictOf, VERDICT_LABEL, VERDICT_ICO, VERDICT_CLS, thetaText } from '../verdict';
+import { pendingRechecks } from '../recheck';
+import { verdictOfM, verdictText, VERDICT_LABEL, VERDICT_ICO, VERDICT_CLS, thetaText } from '../verdict';
 
 /** 홈: 작업 블록 판 → 기준 상태 → 할 일 하나 → 오늘 결과 */
 export async function homeScreen(): Promise<HTMLElement> {
@@ -43,6 +44,13 @@ export async function homeScreen(): Promise<HTMLElement> {
   const oldest = unsaved.reduce((a, m) => Math.min(a, m.createdAt), Infinity);
   if (unsaved.length && (Date.now() - oldest) / 864e5 > s.backupRemindDays)
     body.push(h('div', { class: 'warnbox' }, h('b', null, '측정 기록을 백업하세요'), h('p', null, `백업하지 않은 측정 ${unsaved.length}건이 ${s.backupRemindDays}일 넘게 휴대폰에만 있습니다. iPhone은 오래 쓰지 않은 사이트의 저장소를 지울 수 있습니다.`), h('a', { class: 'btn small', href: '#/settings' }, '내보내기·백업')));
+
+  // 예전 계산의 합격 중 다시 확인할 것 (§26). 그 뒤에 다시 쟀으면 빼고 센다
+  const recheck = await pendingRechecks();
+  if (recheck.length) body.push(h('div', { class: 'warnbox strong' }, h('b', null, `합격 ${recheck.length}건을 다시 확인하세요`),
+    h('p', null, '예전 버전이 가파른 블록에서 합격으로 기록했지만, 고친 계산으로는 확정할 수 없는 측정입니다.'),
+    h('div', { class: 'row gap' }, recheck.slice(0, 6).map((r) => h('a', { class: 'btn small', href: `#/result/${r.m.id}` }, r.label)),
+      recheck.length > 6 ? h('a', { class: 'btn small', href: '#/records?res=RECHECK' }, `모두 보기`) : null)));
 
   if (wb) {
     const ref = await blockReference(wb.block.id);
@@ -79,9 +87,9 @@ export async function homeScreen(): Promise<HTMLElement> {
     const todays = latest.filter((x) => new Date(x.m.createdAt).toDateString() === today);
     if (latest.length) {
       body.push(h('div', { class: 'tally' },
-        h('div', { class: 'p' }, h('b', null, String(todays.filter((x) => x.m.result!.pass).length)), h('span', null, '오늘 합격')),
-        h('div', { class: 'f' }, h('b', null, String(todays.filter((x) => !x.m.result!.pass).length)), h('span', null, '오늘 수정 필요')),
-        h('div', null, h('b', null, String(tgt.length)), h('span', null, '이 블록 PIECE'))));
+        h('div', { class: 'p' }, h('b', null, String(todays.filter((x) => verdictOfM(x.m) === 'PASS').length)), h('span', null, '오늘 합격')),
+        h('div', { class: 'f' }, h('b', null, String(todays.filter((x) => verdictOfM(x.m) === 'FAIL').length)), h('span', null, '오늘 수정 필요')),
+        h('div', null, h('b', null, String(todays.filter((x) => verdictOfM(x.m) === 'UNDET').length)), h('span', null, '오늘 다시 잴 것'))));
       body.push(h('div', { class: 'section-title' }, '최근 결과'),
         h('div', { class: 'card' }, latest.slice(0, 6).map(({ p, m }) => resRow(p, m))));
     }
@@ -106,11 +114,11 @@ export async function homeScreen(): Promise<HTMLElement> {
 
 export function resRow(p: Piece, m: Measurement): HTMLElement {
   const r = m.result!;
-  const v = verdictOf(r);
+  const v = verdictOfM(m);
   return h('a', { class: 'res-row', href: `#/result/${m.id}` },
     h('span', { class: `res-ico ${VERDICT_CLS[v]}`, 'aria-label': VERDICT_LABEL[v] }, VERDICT_ICO[v]),
     h('div', null, h('b', null, p.pieceNo), h('span', { class: 'when' }, ageText(Date.now() - m.createdAt))),
-    h('div', { class: 'val' }, thetaText(r), h('small', null, VERDICT_LABEL[v])));
+    h('div', { class: 'val' }, thetaText(r), h('small', null, verdictText(m))));
 }
 
 /** 초기 설정: 케이스 확인 → 센서 → 축 부호·중력 크기 감지 → 기기/측정자/프로파일 */

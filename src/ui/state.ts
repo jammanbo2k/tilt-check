@@ -16,6 +16,8 @@ export function configureHeading() {
   hd.model = { ...s.headingModel };
   hd.setUnit({ scale: s.gyroUnitScale, sign: s.gyroSign }, s.gyroUnitLocked);
   if (s.gyroStatus === 'OK' || s.gyroStatus === 'BAD' || s.gyroStatus === 'UNCHECKED') hd.status = s.gyroStatus;
+  hd.os.model = { ...s.osModel };
+  hd.os.status = s.osStatus;
   hd.onUnitDetected = (g) => {
     if (g.scale !== app.settings.gyroUnitScale || g.sign !== app.settings.gyroSign || !app.settings.gyroUnitLocked)
       void saveSettings({ gyroUnitScale: g.scale, gyroSign: g.sign, gyroUnitLocked: true });
@@ -32,6 +34,9 @@ export async function loadState() {
     app.cal = (await latestCalibration(app.device.id, app.settings.mountProfile)) ?? null;
   } else app.cal = null;
 }
+
+/** 방향을 이어받을 수 있다고 확인됐는지 (보정 때 180° 돌림). 운영체제 자세나 앱 적분 중 하나면 된다 */
+export const headingVerified = () => app.settings.osStatus === 'OK' || app.settings.gyroStatus === 'OK';
 
 export function calStatus(): { state: 'ok' | 'expired' | 'missing'; ageH: number } {
   if (!app.cal) return { state: 'missing', ageH: Infinity };
